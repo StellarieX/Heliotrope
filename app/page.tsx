@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getSupabase, onAuthStateChanged, type User } from "../lib/supabase";
-import type { SignalType } from "../lib/api/types";
 import EmailAuthForm from "./EmailAuthForm";
 import LivePlan from "./LivePlan";
 
@@ -35,8 +34,6 @@ export default function Home() {
   const [user, setUser] = useState<User | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [navigating, setNavigating] = useState(false);
-  // Which kind of grid signal the backend reports, once the live demo has read it.
-  const [signalType, setSignalType] = useState<SignalType | null>(null);
   const navTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function scrollToSection(hash: string) {
@@ -127,7 +124,6 @@ export default function Home() {
             <Link href="/dashboard/coordinator" className="transition hover:text-white">Feeder coordinator</Link>
             <a href="#how" onClick={scrollToSection("#how")} className="transition hover:text-white">How it works</a>
             <a href="#loads" onClick={scrollToSection("#loads")} className="transition hover:text-white">Loads</a>
-            <a href="#status" onClick={scrollToSection("#status")} className="transition hover:text-white">Status</a>
           </nav>
           {user ? (
             <button
@@ -174,7 +170,7 @@ export default function Home() {
           </div>
         </section>
 
-        <LivePlan onSignalType={setSignalType} />
+        <LivePlan />
 
         {/* how */}
         <section id="how" className="mx-auto max-w-7xl px-6 py-24 sm:px-10 sm:py-32 lg:px-16">
@@ -255,47 +251,9 @@ export default function Home() {
           </div>
         </section>
 
-        {/* status: what is real today */}
-        <section id="status" className="mx-auto max-w-7xl px-4 py-20 sm:px-10 sm:py-28 lg:px-16">
-          <div className="reveal js-reveal mx-auto max-w-3xl">
-            <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-zinc-600">Where it stands</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-[-0.02em] sm:text-4xl">A working prototype, honestly labelled.</h2>
-            <div className="mt-8 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-2xl border border-lime-300/20 bg-lime-300/[0.03] p-6">
-                <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-lime-300/80">Works today</p>
-                <ul className="mt-3 space-y-2.5 text-[13px] leading-6 text-zinc-300">
-                  <li>Describe a load in plain words; H1 (an AI model) or built-in rules classify it, and each answer says which.</li>
-                  <li>An exact solver (OR-Tools CP-SAT) places it with hard deadlines.</li>
-                  <li>
-                    {signalType === "PROXY"
-                      ? "A grid-carbon curve for the next 24 hours, estimated from real solar and wind forecasts."
-                      : signalType === "SYNTHETIC"
-                        ? "A grid-carbon curve for the next 24 hours. This deployment is serving made-up test data, and the demo above says so."
-                        : signalType
-                          ? "A grid-carbon curve for the next 24 hours from the configured source, labelled with its type in the demo above."
-                          : "A grid-carbon curve for the next 24 hours; the demo above shows which kind of signal this deployment uses."}
-                  </li>
-                  <li>Track, replan and compare against running everything now.</li>
-                </ul>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-[#0a0a0a] p-6">
-                <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-500">Not yet</p>
-                <ul className="mt-3 space-y-2.5 text-[13px] leading-6 text-zinc-400">
-                  <li>Smart-meter or device control: today you confirm when a load actually runs.</li>
-                  <li>
-                    {signalType === "MARGINAL" || signalType === "AVERAGE"
-                      ? "Our own metering: the grid signal comes from a configured data source, not from meters we run."
-                      : signalType === "SYNTHETIC"
-                        ? "Real grid data: this deployment is on test data, so its CO₂ figures are illustrative only."
-                        : "Metered grid data: unless a metered source is configured, the signal is an estimate from weather, and says so."}
-                  </li>
-                  <li>Field results: there is no pilot data yet, so no savings claim beyond the live solver above.</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-
-          <div className="mx-auto mt-20 max-w-xl text-center">
+        {/* cta */}
+        <section className="mx-auto max-w-7xl px-4 py-20 sm:px-10 sm:py-28 lg:px-16">
+          <div className="reveal js-reveal mx-auto max-w-xl text-center">
             <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Put your building on the clean part of the day.</h2>
             <p className="mt-3 text-sm leading-6 text-zinc-500">Start with one hostel, one floor, or one home. Every needed-by time is a hard limit, and if one can&apos;t be met you are told.</p>
             <div className="mt-7 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
