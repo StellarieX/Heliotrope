@@ -22,10 +22,13 @@ coordinator = MultiUserCoordinator()
 
 @router.get("/coordination/replay")
 def feeder_replay(
-    scenario: ReplayCase = "shared-feeder", fairness: FairnessMode = FairnessMode.MAX, disruption: bool = False,
+    scenario: ReplayCase = "shared-feeder",
+    fairness: FairnessMode = FairnessMode.MAX,
+    disruption: bool = False,
+    guarantee: bool = False,
 ):
     try:
-        return run_replay(scenario, fairness, disruption)
+        return run_replay(scenario, fairness, disruption, guarantee)
     except ProviderDataInvalid:
         return _err("Historical grid snapshot is invalid or incomplete", "provider_unavailable", 503)
 

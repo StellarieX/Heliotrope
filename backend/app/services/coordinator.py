@@ -35,6 +35,7 @@ from ..domain.horizon import SchedulingHorizon
 from ..domain.scaling import to_power_w
 from ..domain.scheduling import (
     BaselineProfile,
+    ObjectiveWeights,
     SchedulerInput,
     ScheduleStatus,
 )
@@ -200,13 +201,23 @@ class MultiUserCoordinator:
         self, request: CoordinationRequest, signal: CarbonSignal, horizon: SchedulingHorizon | None = None,
     ) -> SchedulerInput:
         profile = request.shared_resource.capacity_profile_kw
+        objective = ObjectiveWeights(
+            cost=request.weights.cost,
+            peak=request.weights.peak,
+        )
         try:
             scheduler_input, _warnings = self.normalizer.normalize(
                 request.jobs, signal, request.shared_resource.capacity_kw,
+                objective=objective, tariff=request.tariff,
                 capacity_profile_kw=profile, horizon=horizon,
             )
         except Exception as exc:
             raise CoordinationError(str(exc)) from exc
+        if request.tariff is not None and len(request.tariff.price_micro_per_kwh) != scheduler_input.horizon.slot_count:
+            raise CoordinationError(
+                f"tariff has {len(request.tariff.price_micro_per_kwh)} entries but the horizon "
+                f"has {scheduler_input.horizon.slot_count} slots"
+            )
         if request.baseline_kw:
             if len(request.baseline_kw) != scheduler_input.horizon.slot_count:
                 raise CoordinationError(

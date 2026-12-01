@@ -68,11 +68,15 @@ class CoordinationWeights(BaseModel):
     congestion: cost of aggregate load above the utilization target, in
         mean-carbon-equivalent units per watt-slot (see coordinated_cpsat).
     inconvenience: cost of normalized participant delay, same units.
+    cost: optional weight on tariff cost (raw micro-currency * watt-minutes).
+    peak: optional weight on aggregate peak demand (normalized at mean carbon).
     """
 
     congestion: float = Field(default=1.0, ge=0.0)
     inconvenience: float = Field(default=1.0, ge=0.0)
     target_utilization: float = Field(default=0.8, gt=0.0, le=1.0)
+    cost: float = Field(default=0.0, ge=0.0)
+    peak: float = Field(default=0.0, ge=0.0)
 
 
 class CoordinationRequest(BaseModel):

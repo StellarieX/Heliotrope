@@ -350,11 +350,29 @@ export interface EarlyDeparture {
     id: "asap" | "coordinated" | "guaranteed";
     status: string;
     co2_kg: number | null;
+    cost_inr: number | null;
     charged_kwh_by_bay: Record<string, number[]>;
+    at_checkpoint_kwh_by_bay: Record<string, number>;
+    min_kwh_at_checkpoint: number | null;
+    stranded_bays_at_checkpoint: number | null;
     profile_kw: number[];
   }>;
   pausable_reference_co2_kg: number | null;
   guarantee_extra_co2_kg: number | null;
+  carbon_cost_of_readiness_kg: number | null;
+  co2_saved_vs_asap_kg: number | null;
+  cost_saved_vs_asap_inr: number | null;
+}
+
+export type TariffBand = "solar" | "peak" | "night";
+
+export interface FeederTariffInfo {
+  label: string;
+  currency: string;
+  symbol: string;
+  timezone: string;
+  base_rate_inr_per_kwh: number;
+  bands: Record<TariffBand, { label: string; rate_inr_per_kwh: number; adjustment: string }>;
 }
 
 export interface FeederReplay {
@@ -363,12 +381,26 @@ export interface FeederReplay {
   slot_minutes: number;
   required_kwh: number;
   deadline: string;
+  active_plan: "coordinated" | "guaranteed";
   carbon: { type: "SYNTHETIC" | "AVERAGE"; label: string; url: string | null };
-  slots: Array<{ timestamp: string; gco2_per_kwh: number }>;
+  tariff: FeederTariffInfo;
+  slots: Array<{
+    timestamp: string;
+    gco2_per_kwh: number;
+    tariff_inr_per_kwh: number;
+    tariff_band: TariffBand;
+  }>;
   comparison: {
     independent: CoordinationResult;
     coordinated: CoordinationResult;
-    asap: { status: string; profile_kw: number[]; co2_kg: number | null };
+    guaranteed: CoordinationResult | null;
+    asap: { status: string; profile_kw: number[]; co2_kg: number | null; cost_inr: number | null };
+    costs_inr: {
+      independent: number | null;
+      asap: number | null;
+      coordinated: number | null;
+      guaranteed: number | null;
+    };
     solver: { solve_time_ms: number | null; relative_gap: number | null } | null;
   };
   diagnostic: { available_kwh: number; extension_minutes: number; retest_status: string } | null;

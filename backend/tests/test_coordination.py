@@ -269,3 +269,34 @@ def test_random_cases_never_breach_capacity():
             assert all(p.total_kw <= capacity + 1e-6 for p in result.aggregate_profile), trial
             assert result.metrics.capacity_violations == 0
             assert len(result.jobs) == n
+
+
+def test_tariff_and_weights_pass_through_to_merged_input():
+    from app.domain.coordination import CoordinationWeights
+    from app.domain.scheduling import TimeOfUseTariff
+
+    jobs = [ev_job(id="e1", participant_id="u1", energy_required_kwh=7.2)]
+    service = MultiUserCoordinator()
+    signal = make_signal()
+    base = coord_request(jobs, capacity_kw=15.0)
+    n = service.build_merged(base, signal).horizon.slot_count
+
+    # Cheaper tariff later in the window; a tuned cost weight fits cleanly in int64.
+    prices = [8_400_000 if i < n // 2 else 5_600_000 for i in range(n)]
+    tariff = TimeOfUseTariff(price_micro_per_kwh=prices)
+    req = base.model_copy(
+        update={
+            "tariff": tariff,
+            "weights": CoordinationWeights(congestion=0.0, inconvenience=0.0, cost=1e-4, peak=0.5),
+        }
+    )
+    merged = service.build_merged(req, signal)
+    assert merged.tariff == tariff
+    assert merged.objective.cost == 1e-4
+    assert merged.objective.peak == 0.5
+    result = service.coordinate(req, signal)
+    assert result.status in ("OPTIMAL", "FEASIBLE")
+
+    bad_tariff = TimeOfUseTariff(price_micro_per_kwh=[7_000_000] * (n - 1))
+    with pytest.raises(CoordinationError, match="tariff has"):
+        service.build_merged(base.model_copy(update={"tariff": bad_tariff}), signal)

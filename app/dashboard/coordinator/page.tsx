@@ -14,5 +14,6 @@ export default async function CoordinatorPage({ searchParams }: {
     initialScenario={query.scenario === "short-deadline" ? "short-deadline" : "shared-feeder"}
     initialFairness={query.fairness === "AVG" ? "AVG" : "MAX"}
     initialDisruption={query.disruption === "true"}
+    initialGuarantee={query.guarantee === "true"}
   />;
 }

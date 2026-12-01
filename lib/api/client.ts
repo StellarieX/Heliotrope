@@ -144,8 +144,18 @@ export async function getHealth(): Promise<HealthResponse> {
   return getJson<HealthResponse>("/api/v1/health");
 }
 
-export function getFeederReplay(scenario: FeederScenario, fairness: "AVG" | "MAX", disruption: boolean): Promise<FeederReplay> {
-  const query = new URLSearchParams({ scenario, fairness, disruption: String(disruption) });
+export function getFeederReplay(
+  scenario: FeederScenario,
+  fairness: "AVG" | "MAX",
+  disruption: boolean,
+  guarantee = false,
+): Promise<FeederReplay> {
+  const query = new URLSearchParams({
+    scenario,
+    fairness,
+    disruption: String(disruption),
+    guarantee: String(guarantee),
+  });
   return getJson<FeederReplay>(`/api/v1/coordination/replay?${query}`);
 }
 
