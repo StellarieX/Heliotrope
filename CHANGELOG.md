@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added a shared feeder coordinator that compares independent charging, centralized ASAP, and coordinated CP-SAT with both average-delay and worst-case-delay objectives.
+- Added missed-start recovery with commitment checks and a short-deadline scenario with a verified one-hour extension.
+- Added optional Great Britain historical grid intensity with source and date labels. The replay uses a labeled synthetic profile when the snapshot is absent.
+
 ## v0.4.0 — Demo-ready: live overrides, honest impact, hardened scheduler
 
 - **Live execution controls.** Each planned load can be run now, paused, resumed, cancelled, or moved to a later deadline from the dashboard. "Run now" starts the load immediately instead of only opening its window. Moves that change nothing are rejected with a clear message.

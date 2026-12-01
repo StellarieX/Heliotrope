@@ -1,6 +1,8 @@
 # Security
 
-Supabase Auth provides identity. PostgreSQL row-level security isolates profiles and jobs by owner; the public profile directory intentionally exposes only its projection. Execution and account endpoints require verified bearer tokens and enforce ownership. Apply and test the SQL migration before exposing the application.
+Supabase Auth provides identity. PostgreSQL row-level security isolates profiles and jobs by owner. The public profile directory exposes the username, display name, and photo. Execution and account endpoints verify bearer tokens and scope schedule access to the owner in application SQL. The current `heliotrope_api` policy grants the backend role access across execution schedule rows. The load-pool service reads active schedules and exposes aggregate results. Apply and test the SQL migration before exposing the application.
+
+The public shared feeder replay takes a fixed scenario and fairness policy, and runs without account or execution storage access.
 
 Keep the Supabase secret key and database URL on the backend only. The publishable key is intended for the browser and does not replace row-level security. Limit Google callback URLs and backend CORS origins to trusted deployments. Avoid logging access tokens or personal data.
 
