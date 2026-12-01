@@ -53,7 +53,7 @@ export async function signUpWithPassword(
   auth: SupabaseClient,
   email: string,
   password: string,
-  destination: "dashboard" | "account" = "dashboard",
+  destination: "dashboard" | "account" | "coordinator" = "dashboard",
 ): Promise<{ needsConfirmation: boolean }> {
   const { data, error } = await auth.auth.signUp({
     email: email.trim(),

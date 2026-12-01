@@ -34,7 +34,13 @@ export default function AuthCallback() {
         return;
       }
       const next = parameters.get("next");
-      window.location.replace(next === "account" ? "/account" : "/dashboard");
+      window.location.replace(
+        next === "account"
+          ? "/account"
+          : next === "coordinator"
+            ? "/dashboard/coordinator"
+            : "/dashboard",
+      );
     };
     void finish();
     return () => { cancelled = true; };

@@ -13,7 +13,7 @@ export default function EmailAuthForm({
   initialMode = "signin",
 }: {
   auth: SupabaseClient | null;
-  destination?: "dashboard" | "account";
+  destination?: "dashboard" | "account" | "coordinator";
   onSuccess?: () => void;
   initialMode?: Mode;
 }) {

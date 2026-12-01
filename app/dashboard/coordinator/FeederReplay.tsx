@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import EmailAuthForm from "../../EmailAuthForm";
 import { getFeederReplay } from "@/lib/api/client";
 import type {
   CoordinationResult,
@@ -10,6 +11,7 @@ import type {
   FeederReplay as Replay,
   FeederScenario,
 } from "@/lib/api/types";
+import { getSupabase, onAuthStateChanged, signOut, type User } from "../../../lib/supabase";
 import styles from "./feeder.module.css";
 
 type Fairness = "AVG" | "MAX";
@@ -104,24 +106,22 @@ function independentCheckpointStats(
 function DepartureComparison({ departure, slotMinutes, slotCount, targetKwh }: {
   departure: EarlyDeparture; slotMinutes: number; slotCount: number; targetKwh: number;
 }) {
-  const [selectedBay, setBay] = useState(departure.bays[0]);
-  const [leaveSlot, setLeaveSlot] = useState(departure.checkpoint_minutes / slotMinutes);
+  const [selectedBay, setBay] = useState(departure.bays[0] ?? "bay-1");
+  const defaultSlot = departure.checkpoint_minutes / slotMinutes;
+  const [leaveSlot, setLeaveSlot] = useState(defaultSlot);
   const leaveTime = elapsed(leaveSlot * slotMinutes);
-  const checkpoint = elapsed(departure.checkpoint_minutes);
   const readinessCost = departure.carbon_cost_of_readiness_kg ?? departure.guarantee_extra_co2_kg;
   const co2Saved = departure.co2_saved_vs_asap_kg;
   const costSaved = departure.cost_saved_vs_asap_inr;
 
   return (
     <section className={styles.departure} aria-labelledby="departure-title">
-      <div className={styles.plotHeader}>
-        <div>
-          <h2 id="departure-title">Unplug a bay at {leaveTime}</h2>
-          <p>
-            Every bay needs {targetKwh} kWh total, with a {departure.minimum_kwh} kWh readiness floor by{" "}
-            {checkpoint} so no driver is stranded if they unplug early.
-          </p>
-        </div>
+      <div>
+        <h2 id="departure-title">Unplug a bay at {leaveTime}</h2>
+        <p className={styles.panelDesc}>
+          Every bay needs {targetKwh} kWh total, with a {departure.minimum_kwh} kWh readiness floor by{" "}
+          {elapsed(departure.checkpoint_minutes)} so no driver is stranded if they unplug early.
+        </p>
         <div className={styles.departureControls}>
           <div className={styles.baySelector}>
             <span id="unplug-bay-label">Charging bay</span>
@@ -139,8 +139,15 @@ function DepartureComparison({ departure, slotMinutes, slotCount, targetKwh }: {
             </div>
           </div>
           <label className={styles.unplug}>Unplug after <strong>{leaveTime}</strong>
-            <input type="range" min={0} max={slotCount} step={1} value={leaveSlot} aria-valuetext={leaveTime}
-              onChange={(event) => setLeaveSlot(event.target.valueAsNumber)} />
+            <input
+              type="range"
+              min={0}
+              max={slotCount}
+              step={1}
+              value={leaveSlot}
+              aria-valuetext={leaveTime}
+              onChange={(event) => setLeaveSlot(event.target.valueAsNumber)}
+            />
           </label>
         </div>
       </div>
@@ -260,7 +267,7 @@ function ComparisonMatrix({ replay }: { replay: Replay }) {
       <div className={styles.plotHeader}>
         <div>
           <h2 id="matrix-title">Four-strategy feeder summary</h2>
-          <p>
+          <p className={styles.panelDesc}>
             48 kWh EV charging across 6 bays on a {cap} kW feeder ({replay.baseline_kw} kW background excluded from CO₂ and ₹ totals).
           </p>
         </div>
@@ -283,11 +290,9 @@ function ComparisonMatrix({ replay }: { replay: Replay }) {
               <tr key={row.name}>
                 <th scope="row">{row.name}</th>
                 <td>{row.peak === null ? "—" : `${fixed(row.peak, 0)} kW`}</td>
-                <td className={row.overloadMin > 0 ? styles.limit : undefined}>
-                  {row.overloadMin} min
-                </td>
+                <td className={row.overloadMin > 0 ? styles.strandedText : undefined}>{row.overloadMin} min</td>
                 <td>{row.minHr2 === null ? "—" : `${fixed(row.minHr2, 1)} kWh`}</td>
-                <td className={row.stranded && row.stranded > 0 ? styles.strandedText : styles.readyText}>
+                <td className={row.stranded === 0 ? styles.readyText : row.stranded ? styles.strandedText : undefined}>
                   {row.stranded === null ? "—" : `${row.stranded} / ${departure.bays.length}`}
                 </td>
                 <td>{row.co2 === null ? "—" : `${fixed(row.co2, 3)} kg`}</td>
@@ -308,10 +313,11 @@ function ComparisonMatrix({ replay }: { replay: Replay }) {
   );
 }
 
-function FeederChart({ replay, activeCoordinated, activeLabel }: {
+function FeederChart({ replay, activeCoordinated, activeLabel, usingGuarantee }: {
   replay: Replay;
   activeCoordinated: CoordinationResult;
   activeLabel: string;
+  usingGuarantee: boolean;
 }) {
   const { comparison, recovery, slots, capacity_kw: cap } = replay;
   const independent = comparison.independent.aggregate_profile.map((point) => point.total_kw);
@@ -323,6 +329,7 @@ function FeederChart({ replay, activeCoordinated, activeLabel }: {
   const peak = Math.ceil(Math.max(cap, ...independent, ...coordinated, ...asap, ...revised) / 10) * 10;
   const hasPlan = coordinated.length > 0;
   const carbonMax = Math.max(1, ...slots.map((slot) => slot.gco2_per_kwh));
+  const activeColorClass = usingGuarantee ? styles.revised : styles.coordinated;
 
   return (
     <section className={styles.plotPanel} aria-labelledby="feeder-chart-title">
@@ -331,8 +338,8 @@ function FeederChart({ replay, activeCoordinated, activeLabel }: {
         <ul className={styles.legend}>
           <li><i className={styles.independent} />Independent</li>
           {asap.length > 0 && <li><i className={styles.asap} />Centralized ASAP</li>}
-          {hasPlan && <li><i className={styles.coordinated} />{activeLabel}</li>}
-          {revised.length > 0 && <li><i className={styles.revised} />Replanned</li>}
+          {hasPlan && <li><i className={activeColorClass} />{activeLabel}</li>}
+          {revised.length > 0 && <li><i className={styles.replannedBar} />Replanned</li>}
         </ul>
       </div>
       <div className={styles.chart} aria-hidden="true">
@@ -349,8 +356,8 @@ function FeederChart({ replay, activeCoordinated, activeLabel }: {
                 {independent[i] > cap && <b style={{ height: `${100 * (independent[i] - cap) / independent[i]}%` }} />}
               </i>
               {asap.length > 0 && <i className={styles.asap} style={{ height: `${100 * asap[i] / peak}%` }} />}
-              {hasPlan && <i className={styles.coordinated} style={{ height: `${100 * coordinated[i] / peak}%` }} />}
-              {revised.length > 0 && <i className={styles.revised} style={{ height: `${100 * revised[i] / peak}%` }} />}
+              {hasPlan && <i className={activeColorClass} style={{ height: `${100 * coordinated[i] / peak}%` }} />}
+              {revised.length > 0 && <i className={styles.replannedBar} style={{ height: `${100 * revised[i] / peak}%` }} />}
             </div>
           ))}
         </div>
@@ -361,7 +368,7 @@ function FeederChart({ replay, activeCoordinated, activeLabel }: {
       <div className={styles.plotLabels}><span>Demand in kW</span><span className={styles.limit}>Dashed line marks the {cap} kW limit</span><span>UTC</span></div>
       <div className={styles.carbon}>
         <div className={styles.carbonStrip} aria-hidden="true">
-          {slots.map((slot) => <i key={slot.timestamp} title={`${clock(slot.timestamp)} UTC · ${slot.gco2_per_kwh} gCO₂/kWh`} style={{ opacity: 0.18 + 0.82 * slot.gco2_per_kwh / carbonMax }} />)}
+          {slots.map((slot) => <i key={slot.timestamp} title={`${clock(slot.timestamp)} UTC · ${slot.gco2_per_kwh} gCO₂/kWh`} style={{ opacity: 0.2 + 0.8 * slot.gco2_per_kwh / carbonMax }} />)}
         </div>
         <div className={styles.plotLabels}>
           <span>Grid intensity in gCO₂/kWh</span>
@@ -377,27 +384,21 @@ function FeederChart({ replay, activeCoordinated, activeLabel }: {
           {slots.map((slot) => (
             <i
               key={slot.timestamp}
-              className={
-                slot.tariff_band === "solar"
-                  ? styles.bandSolar
-                  : slot.tariff_band === "peak"
-                    ? styles.bandPeak
-                    : styles.bandNight
-              }
-              title={`${clockIst(slot.timestamp)} IST · ${inr(slot.tariff_inr_per_kwh)}/kWh (${slot.tariff_band})`}
+              className={slot.tariff_band === "solar" ? styles.bandSolar : slot.tariff_band === "peak" ? styles.bandPeak : styles.bandNight}
+              title={`${clockIst(slot.timestamp)} IST · ${slot.tariff_band.toUpperCase()} · ₹${slot.tariff_inr_per_kwh.toFixed(2)}/kWh`}
             />
           ))}
         </div>
         <div className={styles.plotLabels}>
-          <span>ToD tariff band (IST): Night ₹7.00 · Peak ₹8.40 · Solar ₹5.60/kWh</span>
-          <span>{replay.tariff.label}</span>
+          <span>{replay.tariff.label} (IST)</span>
+          <span>Solar ₹{replay.tariff.bands.solar.rate_inr_per_kwh.toFixed(2)} · Night ₹{replay.tariff.bands.night.rate_inr_per_kwh.toFixed(2)} · Peak ₹{replay.tariff.bands.peak.rate_inr_per_kwh.toFixed(2)} /kWh</span>
         </div>
       </div>
       <details className={styles.data}>
-        <summary>View 30-minute readings</summary>
+        <summary>Slot-by-slot data table</summary>
         <div className={styles.tableScroll}>
           <table>
-            <caption>Feeder demand in kW, grid carbon intensity, and MPERC ToD reference rate</caption>
+            <caption>Half-hour feeder demand (kW), carbon intensity, and IST ToD rate</caption>
             <thead>
               <tr>
                 <th scope="col">UTC</th>
@@ -438,6 +439,12 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
   initialGuarantee: boolean;
   initialSource: FeederGridSource;
 }) {
+  const [auth] = useState(() => getSupabase());
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
   const [selection, setSelection] = useState({
     scenario: initialScenario,
     fairness: initialFairness,
@@ -447,11 +454,21 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
   });
   const [request, setRequest] = useState(0);
   const [result, setResult] = useState<{ request: number; data: Replay } | { request: number; error: string } | null>(null);
-  const loading = result?.request !== request;
-  const replay = result && "data" in result ? result.data : null;
-  const error = !loading && result && "error" in result ? result.error : null;
 
   useEffect(() => {
+    if (!auth) {
+      queueMicrotask(() => setAuthReady(true));
+      return;
+    }
+    return onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      if (!u) setResult(null);
+      setAuthReady(true);
+    });
+  }, [auth]);
+
+  useEffect(() => {
+    if (!authReady || !user) return;
     let active = true;
     getFeederReplay(
       selection.scenario,
@@ -466,7 +483,40 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
       },
     );
     return () => { active = false; };
-  }, [request, selection]);
+  }, [authReady, user, request, selection]);
+
+  if (!authReady) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-black text-zinc-500">
+        <p className="font-mono text-[12px]">loading…</p>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-black px-6 text-center text-zinc-100">
+        <div className="w-full max-w-sm">
+          <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-zinc-600">Heliotrope · feeder coordinator</p>
+          <h1 className="mt-4 text-3xl font-semibold tracking-tight">Sign in to continue</h1>
+          <p className="mt-2 text-sm text-zinc-500">Sign in to access the shared feeder coordinator.</p>
+          {!auth && (
+            <p className="mx-auto mt-4 max-w-sm text-sm leading-6 text-orange-300">
+              Sign-in isn&apos;t configured on this deployment (the Supabase keys are missing).
+            </p>
+          )}
+          <EmailAuthForm auth={auth} destination="coordinator" />
+          <p className="mt-6 text-[13px]">
+            <Link href="/" className="text-zinc-500 transition hover:text-white">← back home</Link>
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  const loading = result?.request !== request;
+  const replay = result && "data" in result ? result.data : null;
+  const error = !loading && result && "error" in result ? result.error : null;
 
   function update(
     scenario: FeederScenario,
@@ -511,49 +561,108 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
     : null;
   const readinessCost = replay?.early_departure?.carbon_cost_of_readiness_kg ?? replay?.early_departure?.guarantee_extra_co2_kg ?? null;
 
+  const activeSourceType = replay?.carbon.type ?? (selection.source === "audited" ? "AUDITED" : "LIVE");
+
   return (
     <main className={styles.shell}>
-      <nav className={styles.nav} aria-label="Site"><Link href="/">Heliotrope</Link><Link href="/dashboard">Household dashboard</Link></nav>
+      <div className={styles.gridBg} aria-hidden="true" />
       <div className={styles.workspace}>
-        <header className={styles.hero}>
+        <header className={styles.nav}>
+          <div className={styles.brandGroup}>
+            <Link href="/" className={styles.brand}>Heliotrope</Link>
+            <span className={styles.routeTag}>Feeder coordinator</span>
+          </div>
+          <div className={styles.navRight}>
+            <Link href="/dashboard" className={styles.navLink}>Household dashboard</Link>
+            <span className={styles.userChip}>{user.displayName ?? user.email}</span>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Account menu"
+              className={styles.menuBtn}
+            >
+              ⋮
+            </button>
+            {menuOpen && (
+              <>
+                <button type="button" aria-label="Close menu" onClick={() => setMenuOpen(false)} className={styles.menuBackdrop} />
+                <div className={styles.menu}>
+                  <Link href="/account">Account</Link>
+                  <button
+                    type="button"
+                    disabled={signingOut}
+                    onClick={async () => {
+                      if (!auth) return;
+                      setSigningOut(true);
+                      try {
+                        await signOut(auth);
+                      } finally {
+                        setSigningOut(false);
+                        setMenuOpen(false);
+                      }
+                    }}
+                  >
+                    {signingOut ? "Signing out…" : "Sign out"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </header>
+
+        <section className={styles.hero}>
           <div>
+            <p className={styles.eyebrow}>Shared feeder · coordination</p>
             <h1>Shared feeder coordinator</h1>
-            <p>Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery on real GB grid data.</p>
+            <p className={styles.heroDesc}>
+              Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery on real GB grid data.
+            </p>
           </div>
           <div className={styles.context}>
-            <strong>
-              {replay
-                ? (replay.carbon.type === "LIVE"
-                    ? "Live NESO grid feed"
-                    : replay.carbon.type === "AUDITED"
-                      ? "Audited Dec 1 NESO actuals"
-                      : "Cached real snapshot")
-                : selection.source === "audited"
-                  ? "Audited Dec 1 NESO actuals"
-                  : "Live NESO grid feed"}
-            </strong>
+            <div className={styles.contextTitle}>
+              <i className={activeSourceType === "LIVE" ? styles.dotLive : activeSourceType === "AUDITED" ? styles.dotAudited : styles.dotCached} aria-hidden="true" />
+              <strong>
+                {activeSourceType === "LIVE"
+                  ? "Live NESO grid feed"
+                  : activeSourceType === "AUDITED"
+                    ? "Audited Dec 1 NESO actuals"
+                    : "Cached real snapshot"}
+              </strong>
+            </div>
             <span>
               {replay
                 ? `${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC (${clockIst(replay.carbon.window_start)}–${clockIst(replay.carbon.window_end)} IST)`
                 : "6 h (12 × 30-min slots) · MPERC ToD"}
             </span>
           </div>
-        </header>
+        </section>
 
         <div className={styles.controls}>
-          <label>Scenario<select value={selection.scenario} disabled={loading} onChange={(e) => update(e.target.value === "short-deadline" ? "short-deadline" : "shared-feeder", selection.fairness)}>
-            <option value="shared-feeder">Shared overnight charging (6 h)</option><option value="short-deadline">All bays due in two hours</option>
-          </select></label>
+          <label>Scenario
+            <select
+              className={styles.selectInput}
+              value={selection.scenario}
+              disabled={loading}
+              onChange={(e) => update(e.target.value === "short-deadline" ? "short-deadline" : "shared-feeder", selection.fairness)}
+            >
+              <option value="shared-feeder">Shared overnight charging (6 h)</option>
+              <option value="short-deadline">All bays due in two hours</option>
+            </select>
+          </label>
           <fieldset disabled={loading}>
             <legend>Grid data</legend>
-            <button type="button" aria-pressed={selection.source === "live"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "live")}>Live NESO now</button>
-            <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "audited")}>Audited Dec 1 actuals</button>
+            <div className={styles.segmented}>
+              <button type="button" aria-pressed={selection.source === "live"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "live")}>Live NESO now</button>
+              <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "audited")}>Audited Dec 1 actuals</button>
+            </div>
           </fieldset>
           {selection.scenario === "shared-feeder" && (
             <fieldset disabled={loading}>
               <legend>Readiness policy</legend>
-              <button type="button" aria-pressed={!selection.guarantee} onClick={() => update(selection.scenario, selection.fairness, false, false)}>Pure carbon-aware</button>
-              <button type="button" aria-pressed={selection.guarantee} onClick={() => update(selection.scenario, selection.fairness, false, true)}>Minimum-charge guarantee</button>
+              <div className={styles.segmented}>
+                <button type="button" aria-pressed={!selection.guarantee} onClick={() => update(selection.scenario, selection.fairness, false, false)}>Pure carbon-aware</button>
+                <button type="button" aria-pressed={selection.guarantee} onClick={() => update(selection.scenario, selection.fairness, false, true)}>Minimum-charge guarantee</button>
+              </div>
             </fieldset>
           )}
         </div>
@@ -561,17 +670,20 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
           <summary>Solver options</summary>
           <fieldset disabled={loading}>
             <legend>Fairness objective</legend>
-            <button type="button" aria-pressed={selection.fairness === "MAX"} onClick={() => update(selection.scenario, "MAX")}>Worst-case delay</button>
-            <button type="button" aria-pressed={selection.fairness === "AVG"} onClick={() => update(selection.scenario, "AVG")}>Average delay</button>
+            <div className={styles.segmented}>
+              <button type="button" aria-pressed={selection.fairness === "MAX"} onClick={() => update(selection.scenario, "MAX")}>Worst-case delay</button>
+              <button type="button" aria-pressed={selection.fairness === "AVG"} onClick={() => update(selection.scenario, "AVG")}>Average delay</button>
+            </div>
           </fieldset>
         </details>
+
         <div aria-busy={loading}>
           {loading && <p role="status" className={styles.status}>Loading real NESO grid data and running the feeder comparison…</p>}
           {error && (
             <section className={styles.diagnostic} role="alert" aria-labelledby="feeder-error-title">
               <h2 id="feeder-error-title">Grid data unavailable</h2>
               <p>{error} Heliotrope does not fabricate synthetic carbon intensity when real NESO data or a verified real snapshot is unavailable.</p>
-              <p><button type="button" onClick={() => setRequest((n) => n + 1)}>Retry fetch</button></p>
+              <p><button type="button" className={styles.primaryBtn} onClick={() => setRequest((n) => n + 1)}>Retry fetch</button></p>
             </section>
           )}
           {!loading && replay && activeCoordinated && independent && asap && !error && <>
@@ -614,6 +726,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
               replay={replay}
               activeCoordinated={activeCoordinated}
               activeLabel={usingGuarantee ? "Minimum-charge guarantee" : "Pure carbon-aware"}
+              usingGuarantee={usingGuarantee}
             />
             <div className={styles.lower}>
               <section className={styles.dispatch} aria-labelledby="feeder-plan-title">
@@ -633,7 +746,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
               {hasPlan && <section className={styles.disruption} aria-labelledby="feeder-recovery-title">
                 <h2 id="feeder-recovery-title">Missed-start recovery</h2>
                 <p>Replay a charger failing to start under the active policy. See which bays move and which keep their committed slots.</p>
-                <button type="button" onClick={() => update(selection.scenario, selection.fairness, !recovery)}>{recovery ? "Reset replay" : "Simulate missed start"}</button>
+                <button type="button" className={styles.primaryBtn} onClick={() => update(selection.scenario, selection.fairness, !recovery)}>{recovery ? "Reset replay" : "Simulate missed start"}</button>
                 {recovery && <div className={styles.event} role="status">
                   <strong>{bay(recovery.job_id)} missed its {clock(recovery.missed_start)} UTC start.</strong>
                   {"changes" in recovery ? <>

@@ -1,6 +1,6 @@
 # Shared feeder replay
 
-Open `http://localhost:3000/dashboard/coordinator` after starting the frontend and backend. The coordinator fetches live 30-minute grid intensity from the public NESO Carbon Intensity API and requires no Supabase configuration. [Local setup](SETUP.md)
+Sign in and open `http://localhost:3000/dashboard/coordinator` after starting the frontend and backend. Once signed in, the coordinator fetches live 30-minute grid intensity from the public NESO Carbon Intensity API with zero database writes. [Local setup](SETUP.md)
 
 ## Workload and baselines
 
