@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getSupabase, onAuthStateChanged, signIn, type User } from "../lib/supabase";
 import type { SignalType } from "../lib/api/types";
@@ -125,7 +126,7 @@ export default function Home() {
             <span className="text-[13px] font-semibold uppercase tracking-[0.28em]">Heliotrope</span>
           </div>
           <nav className="hidden items-center gap-8 text-[13px] text-zinc-500 md:flex">
-            <a href="#live" onClick={scrollToSection("#live")} className="transition hover:text-white">Live demo</a>
+            <Link href="/dashboard/coordinator" className="transition hover:text-white">Feeder coordinator</Link>
             <a href="#how" onClick={scrollToSection("#how")} className="transition hover:text-white">How it works</a>
             <a href="#loads" onClick={scrollToSection("#loads")} className="transition hover:text-white">Loads</a>
             <a href="#status" onClick={scrollToSection("#status")} className="transition hover:text-white">Status</a>
@@ -162,20 +163,18 @@ export default function Home() {
             <span className="text-zinc-200">heliotrope</span> <span className="text-zinc-600">· n. —</span> <span className="italic">a plant that turns to face the sun</span>
           </p>
           <h1 className="rise mx-auto mt-8 max-w-5xl text-5xl font-semibold leading-[1.06] tracking-[-0.035em] sm:text-7xl" style={{ animationDelay: "120ms" }}>
-            Heavy loads, run when
-            <br />
-            power is <span className="text-lime-300">cleanest.</span>
+            Cleaner charging on<br />
+            a shared feeder.
           </h1>
           <p className="rise mx-auto mt-8 max-w-xl text-[15px] leading-8 text-zinc-400 sm:text-base sm:leading-8" style={{ animationDelay: "240ms" }}>
-            Named for the flower that leans toward the sun, Heliotrope leans your
-            loads the same way: it plans each one on a 15-minute grid, favouring
-            the hours when the electricity is cleaner, and never past the time
-            you need it by.
+            When chargers aim for the same low-carbon window, demand can exceed
+            the feeder limit. Heliotrope plans the charges together, accounting
+            for available power, deadlines, and how long each bay waits.
           </p>
           <div className="rise mt-12 flex flex-col items-stretch justify-center gap-4 sm:flex-row sm:items-center" style={{ animationDelay: "360ms" }}>
-            <a href="#live" onClick={scrollToSection("#live")} className="rounded-full bg-white px-8 py-3.5 text-center text-sm font-medium text-black transition hover:bg-zinc-200 active:scale-[0.98]">
-              See a live example
-            </a>
+            <Link href="/dashboard/coordinator" className="rounded-full bg-white px-8 py-3.5 text-center text-sm font-medium text-black transition hover:bg-zinc-200 active:scale-[0.98]">
+              Open the feeder coordinator
+            </Link>
             <a href="#how" onClick={scrollToSection("#how")} className="rounded-full border border-white/15 px-8 py-3.5 text-center text-sm text-zinc-300 transition hover:border-white/40 hover:text-white active:scale-[0.98]">
               How it works →
             </a>

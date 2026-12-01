@@ -333,6 +333,36 @@ export interface CoordinationResult {
   signal_provenance: Record<string, unknown>;
 }
 
+export type FeederScenario = "shared-feeder" | "short-deadline";
+
+interface ReplayEvent {
+  job_id: string;
+  timestamp: string;
+  missed_start: string;
+  status: string;
+}
+
+export interface FeederReplay {
+  capacity_kw: number;
+  baseline_kw: number;
+  slot_minutes: number;
+  required_kwh: number;
+  deadline: string;
+  carbon: { type: "SYNTHETIC" | "AVERAGE"; label: string; url: string | null };
+  slots: Array<{ timestamp: string; gco2_per_kwh: number }>;
+  comparison: {
+    independent: CoordinationResult;
+    coordinated: CoordinationResult;
+    asap: { status: string; profile_kw: number[]; co2_kg: number | null };
+    solver: { solve_time_ms: number | null; relative_gap: number | null } | null;
+  };
+  diagnostic: { available_kwh: number; extension_minutes: number; retest_status: string } | null;
+  recovery: (ReplayEvent & (
+    | { version: number; committed_jobs: string[]; profile_kw: number[]; changes: ScheduleHistory["versions"][number]["changed_jobs"] }
+    | { reason: string }
+  )) | null;
+}
+
 export type SignalType = "MARGINAL" | "AVERAGE" | "PROXY" | "SYNTHETIC";
 
 export interface CarbonPointOut {

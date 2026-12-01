@@ -1,6 +1,6 @@
 # Heliotrope
 
-Heliotrope schedules household electrical loads around capacity and carbon signals. Its Next.js frontend manages profiles and loads; a FastAPI service runs scheduling, forecasts and execution tracking.
+Heliotrope coordinates flexible electrical loads around feeder capacity and carbon intensity. The [shared feeder coordinator](docs/FEEDER_REPLAY.md) compares six charging bays operating independently, following an earliest-feasible schedule, and sharing a jointly optimized plan. It also replays recovery from a missed charger start.
 
 Describe an appliance in plain language, fill in the energy, duration or temperature details the planner needs, and choose a ready-by time. Heliotrope can compare ASAP, greedy and OR-Tools CP-SAT plans. Deadlines, energy delivery, thermal comfort and capacity are hard constraints. Carbon is the scheduling objective. The default hosted carbon source is a weather-derived estimate.
 
