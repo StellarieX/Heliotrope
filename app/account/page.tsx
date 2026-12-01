@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getSupabase, onAuthStateChanged, signIn, signOut, type User } from "../../lib/supabase";
+import { getSupabase, onAuthStateChanged, signInWithPassword, signOut, type User } from "../../lib/supabase";
+import EmailAuthForm from "../EmailAuthForm";
 import { getProfile, updateAccount } from "../../lib/account-data";
 import { deleteAccount } from "../../lib/api/client";
 import { validUsername } from "../../lib/username";
@@ -23,6 +24,8 @@ export default function Account() {
   const [userStatus, setUserStatus] = useState<Status>({ kind: "idle", text: "" });
   const [checking, setChecking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState("");
+  const [reauthing, setReauthing] = useState(false);
   const [deleteStatus, setDeleteStatus] = useState<Status>({ kind: "idle", text: "" });
   const [menuOpen, setMenuOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -79,8 +82,9 @@ export default function Account() {
   if (!user) {
     return (
       <main className="grid min-h-screen place-items-center bg-black px-6 text-center text-zinc-100">
-        <div>
+        <div className="w-full max-w-sm">
           <h1 className="text-3xl font-semibold tracking-tight">Sign in to manage your account</h1>
+          <EmailAuthForm auth={auth} destination="account" />
           <p className="mt-6 text-[13px]">
             <Link href="/" className="text-zinc-500 transition hover:text-white">← back home</Link>
           </p>
@@ -156,8 +160,28 @@ export default function Account() {
       router.push("/");
     } catch (e) {
       const status = (e as { status?: number }).status;
-      setDeleteStatus({ kind: "err", text: status === 401 || status === 403 ? "Sign in again with Google, then confirm deletion." : "Couldn't delete your account. Check your connection and try again." });
+      setDeleteStatus({ kind: "err", text: status === 401 || status === 403 ? "Confirm your password below before deleting." : "Couldn't delete your account. Check your connection and try again." });
       setDeleting(false);
+    }
+  }
+
+  async function handleReauth() {
+    setDeleteStatus({ kind: "idle", text: "" });
+    const client = getSupabase();
+    if (!client || !user?.email) return;
+    if (!reauthPassword) {
+      setDeleteStatus({ kind: "err", text: "Enter your password to confirm deletion." });
+      return;
+    }
+    setReauthing(true);
+    try {
+      await signInWithPassword(client, user.email, reauthPassword);
+      setReauthPassword("");
+      setDeleteStatus({ kind: "ok", text: "Password confirmed. You can delete your account now." });
+    } catch {
+      setDeleteStatus({ kind: "err", text: "Incorrect password. Try again." });
+    } finally {
+      setReauthing(false);
     }
   }
 
@@ -205,7 +229,7 @@ export default function Account() {
         </header>
 
         <h1 className="mt-12 text-3xl font-semibold tracking-tight sm:text-4xl">Account</h1>
-        <p className="mt-3 text-[15px] text-zinc-500">Signed in with Google as <span className="font-mono text-[13px] text-zinc-300">{user.email}</span></p>
+        <p className="mt-3 text-[15px] text-zinc-500">Signed in as <span className="font-mono text-[13px] text-zinc-300">{user.email}</span></p>
 
         {/* profile */}
         <section className="mt-10 rounded-2xl border border-white/10 bg-[#0a0a0a] p-4 sm:p-8">
@@ -355,7 +379,7 @@ export default function Account() {
           <h2 className="text-[15px] font-medium text-red-300">Delete account</h2>
           <p className="mt-2 text-sm leading-6 text-zinc-500">
             Permanently removes your profile, username{currentUsername ? ` (@${currentUsername})` : ""} and sign-in.
-            This can&apos;t be undone. Sign in again with Google before confirming deletion.
+            This can&apos;t be undone. Confirm your password if your sign-in session is older than five minutes.
           </p>
           {!confirmDelete ? (
             <button
@@ -375,13 +399,26 @@ export default function Account() {
               </button>
             </div>
           )}
-          <button onClick={() => { const a = getSupabase(); if (a) void signIn(a, "account", true).catch(() => setDeleteStatus({ kind: "err", text: "Couldn't start Google sign-in. Try again." })); }} className="mt-4 block text-sm text-red-300 underline">Sign in again with Google</button>
-          {deleteStatus.text && <p className="mt-2 font-mono text-[12px] text-orange-300">{deleteStatus.text}</p>}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <input
+              type="password"
+              value={reauthPassword}
+              onChange={(e) => setReauthPassword(e.target.value)}
+              placeholder="Confirm password"
+              aria-label="Confirm password"
+              className="w-48 rounded-xl border border-white/10 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleReauth}
+              disabled={reauthing}
+              className="cursor-pointer rounded-xl border border-red-500/40 px-4 py-2 text-sm text-red-300 transition hover:bg-red-500/10 disabled:opacity-60"
+            >
+              {reauthing ? "Verifying…" : "Verify password"}
+            </button>
+          </div>
+          {deleteStatus.text && <p className={`mt-2 font-mono text-[12px] ${deleteStatus.kind === "ok" ? "text-lime-300" : "text-orange-300"}`}>{deleteStatus.text}</p>}
         </section>
-
-        <p className="mt-10 pb-10 text-center text-[13px] italic text-red-400/90">
-          Email or password changes aren&apos;t supported — Google is our only sign-in, so your email stays the one your Google account uses.
-        </p>
       </div>
     </main>
   );

@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient, type User as SupabaseUser } from "@s
 
 export type User = { uid: string; displayName: string | null; photoURL: string | null; email: string | null };
 let client: SupabaseClient | null = null;
+
 export function getSupabase(): SupabaseClient | null {
   if (typeof window === "undefined") return null;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -9,6 +10,7 @@ export function getSupabase(): SupabaseClient | null {
   if (!url || !key) return null;
   return client ??= createClient(url, key, { auth: { flowType: "pkce" } });
 }
+
 function mapUser(u: SupabaseUser | null): User | null {
   if (!u) return null;
   const name = u.user_metadata?.full_name ?? u.user_metadata?.name;
@@ -20,6 +22,7 @@ function mapUser(u: SupabaseUser | null): User | null {
     email: u.email ?? null,
   };
 }
+
 export function onAuthStateChanged(auth: SupabaseClient, cb: (user: User | null) => void): () => void {
   let currentId: string | null | undefined;
   let notification: ReturnType<typeof setTimeout> | undefined;
@@ -37,16 +40,32 @@ export function onAuthStateChanged(auth: SupabaseClient, cb: (user: User | null)
     data.subscription.unsubscribe();
   };
 }
-export async function signIn(auth: SupabaseClient, destination: "dashboard" | "account" = "dashboard", reauthenticate = false) {
-  const { error } = await auth.auth.signInWithOAuth({
-    provider: "google",
-    options: {
-      redirectTo: `${window.location.origin}/auth/callback?next=${destination}`,
-      ...(reauthenticate ? { queryParams: { prompt: "select_account" } } : {}),
-    },
+
+export async function signInWithPassword(auth: SupabaseClient, email: string, password: string): Promise<void> {
+  const { error } = await auth.auth.signInWithPassword({
+    email: email.trim(),
+    password,
   });
   if (error) throw error;
 }
+
+export async function signUpWithPassword(
+  auth: SupabaseClient,
+  email: string,
+  password: string,
+  destination: "dashboard" | "account" = "dashboard",
+): Promise<{ needsConfirmation: boolean }> {
+  const { data, error } = await auth.auth.signUp({
+    email: email.trim(),
+    password,
+    options: {
+      emailRedirectTo: `${window.location.origin}/auth/callback?next=${destination}`,
+    },
+  });
+  if (error) throw error;
+  return { needsConfirmation: !data.session };
+}
+
 export async function signOut(auth: SupabaseClient) {
   const { error } = await auth.auth.signOut({ scope: "local" });
   if (error) throw error;

@@ -58,7 +58,7 @@ To warm or refresh the local verified live and audited Dec 1 snapshots from the 
 python backend/scripts/fetch_feeder_grid.py --source all
 ```
 
-For Google sign-in and persisted household schedules, see [Supabase setup](docs/SETUP.md#enable-the-household-dashboard).
+For email/password sign-in and persisted household schedules, see [Supabase setup](docs/SETUP.md#enable-the-household-dashboard).
 
 ## Verification
 

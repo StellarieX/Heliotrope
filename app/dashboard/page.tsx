@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { getSupabase, onAuthStateChanged, signIn, signOut, type User } from "../../lib/supabase";
+import { getSupabase, onAuthStateChanged, signOut, type User } from "../../lib/supabase";
+import EmailAuthForm from "../EmailAuthForm";
 import { getProfile, getJobs, addJob as insertJob, patchJob, removeJob as deleteJob } from "../../lib/account-data";
 import { jevRank, classifyJob, hoursUntilReady, type JobInput, type RankedJob } from "../../lib/prioritize";
 import {
@@ -336,7 +337,6 @@ export default function Dashboard() {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
-  const [signInError, setSignInError] = useState<string | null>(null);
 
   const [coordCapacity, setCoordCapacity] = useState("30");
   const [coordCapacityError, setCoordCapacityError] = useState<string | null>(null);
@@ -1140,7 +1140,7 @@ export default function Dashboard() {
   if (!user) {
     return (
       <main className="grid min-h-screen place-items-center bg-black px-6 text-center text-zinc-100">
-        <div>
+        <div className="w-full max-w-sm">
           <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-zinc-600">Heliotrope · dashboard</p>
           <h1 className="mt-4 text-3xl font-semibold tracking-tight">Sign in to continue</h1>
           {!auth && (
@@ -1148,26 +1148,7 @@ export default function Dashboard() {
               Sign-in isn&apos;t configured on this deployment (the Supabase keys are missing).
             </p>
           )}
-          <button
-            onClick={async () => {
-              setBusy(true);
-              setSignInError(null);
-              try {
-                const a = getSupabase();
-                if (a) await signIn(a);
-              } catch {
-                setSignInError("Sign-in failed. Try again.");
-              } finally {
-                setBusy(false);
-              }
-            }}
-            disabled={busy || !auth}
-            className="mt-7 flex cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-7 py-2.5 text-sm font-medium text-black transition hover:bg-zinc-200 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
-          >
-            {busy && <span className="spinner" />}
-            {busy ? "Signing in…" : "Sign in with Google"}
-          </button>
-          {signInError && <p role="alert" className="mt-3 font-mono text-[12px] text-orange-300">{signInError}</p>}
+          <EmailAuthForm auth={auth} destination="dashboard" />
           <p className="mt-6 text-[13px]">
             <Link href="/" className="text-zinc-500 transition hover:text-white">← back home</Link>
           </p>

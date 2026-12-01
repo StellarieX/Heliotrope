@@ -1,6 +1,6 @@
 # Deployment and legacy migration
 
-Configure the Google provider for the target Supabase project. In Google Cloud, authorize `https://<project-ref>.supabase.co/auth/v1/callback`. In Supabase Auth, set the frontend site URL and allow the frontend's `/auth/callback` URL. Apply the SQL migrations and verify row-level security before serving traffic.
+Enable Email sign-in for the target Supabase project. In Supabase Auth URL Configuration, set the frontend site URL and allow the frontend's `/auth/callback` URL for confirmation links. Apply the SQL migrations and verify row-level security before serving traffic.
 
 Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` on the frontend. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, and `DATABASE_URL` on the backend. Keep the secret and database URL server-side. The SQL migration defines the `heliotrope_api` database role with the execution permissions the backend requires. Give a dedicated database login membership in that role and put its TLS-enabled connection string in `DATABASE_URL`.
 

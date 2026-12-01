@@ -20,6 +20,6 @@ Open `http://localhost:3000/dashboard/coordinator`. By default, the development 
 
 ## Enable the household dashboard
 
-Install Docker and use the Supabase CLI version pinned in CI (`3.4.0`). Start the local stack with `supabase start`. Apply the migrations with `supabase db reset` **only on a disposable local database**. Enable Google sign-in and configure callback URLs for the target environment.
+Install Docker and use the Supabase CLI version pinned in CI (`3.4.0`). Start the local stack with `supabase start`. Apply the migrations with `supabase db reset` **only on a disposable local database**. Keep Email sign-in enabled and configure callback URLs for the target environment.
 
 Copy `.env.example` to `.env.local`. Use the project URL and publishable key from `supabase status` to set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for Next.js. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, and `DATABASE_URL` in the backend process environment. Keep the secret key and database URL server-side. [Deployment and callback setup](DEPLOYMENT.md)

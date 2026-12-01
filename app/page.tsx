@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getSupabase, onAuthStateChanged, signIn, type User } from "../lib/supabase";
+import { getSupabase, onAuthStateChanged, type User } from "../lib/supabase";
 import type { SignalType } from "../lib/api/types";
+import EmailAuthForm from "./EmailAuthForm";
 import LivePlan from "./LivePlan";
 
 function Avatar({ name, email, photoURL }: { name: string | null; email: string | null; photoURL: string | null }) {
@@ -32,8 +33,7 @@ export default function Home() {
   const router = useRouter();
   const [auth] = useState(() => getSupabase());
   const [user, setUser] = useState<User | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
   const [navigating, setNavigating] = useState(false);
   // Which kind of grid signal the backend reports, once the live demo has read it.
   const [signalType, setSignalType] = useState<SignalType | null>(null);
@@ -87,19 +87,17 @@ export default function Home() {
     return () => io.disconnect();
   }, []);
 
-  async function handleSignIn() {
-    setAuthError(null);
-    if (!auth) {
-      setAuthError("Add Supabase keys to .env.local first.");
-      return;
-    }
-    setSigningIn(true);
-    try {
-      await signIn(auth);
-    } catch {
-      setAuthError("Sign-in failed. Try again.");
-      setSigningIn(false);
-    }
+  useEffect(() => {
+    if (!signInOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSignInOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [signInOpen]);
+
+  function handleSignIn() {
+    setSignInOpen(true);
   }
 
   function handleAccountClick() {
@@ -145,17 +143,12 @@ export default function Home() {
           ) : (
             <button
               onClick={handleSignIn}
-              disabled={signingIn}
-              className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 py-2 text-[13px] font-medium text-black transition hover:bg-zinc-200 active:scale-[0.97] disabled:cursor-wait disabled:opacity-70"
+              className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 py-2 text-[13px] font-medium text-black transition hover:bg-zinc-200 active:scale-[0.97]"
             >
-              {signingIn && <span className="spinner" />}
-              {signingIn ? "Signing in…" : "Sign in"}
+              Sign in
             </button>
           )}
         </header>
-        {authError && (
-          <p className="mx-auto max-w-7xl px-6 text-right font-mono text-[11px] text-orange-300 sm:px-10 lg:px-16">{authError}</p>
-        )}
 
         {/* hero */}
         <section className="mx-auto max-w-7xl px-6 pt-12 text-center sm:px-16 sm:pt-20 lg:px-24">
@@ -311,8 +304,8 @@ export default function Home() {
                   Open your dashboard
                 </button>
               ) : (
-                <button onClick={handleSignIn} disabled={signingIn} className="cursor-pointer rounded-full bg-lime-300 px-8 py-3 text-sm font-medium text-black transition hover:bg-lime-200 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70">
-                  {signingIn ? "Signing in…" : "Try it with your loads"}
+                <button onClick={handleSignIn} className="cursor-pointer rounded-full bg-lime-300 px-8 py-3 text-sm font-medium text-black transition hover:bg-lime-200 active:scale-[0.98]">
+                  Try it with your loads
                 </button>
               )}
               <a href="mailto:stellarieX@proton.me" className="rounded-full border border-white/15 px-8 py-3 text-center text-sm text-zinc-300 transition hover:border-white/40 hover:text-white">
@@ -330,6 +323,32 @@ export default function Home() {
           </div>
         </footer>
       </div>
+      {signInOpen && !user && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="home-signin-title"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/80 px-4 backdrop-blur-sm"
+          onClick={(e) => { if (e.target === e.currentTarget) setSignInOpen(false); }}
+        >
+          <div className="relative w-full max-w-md rounded-3xl border border-white/15 bg-[#080808] p-6 shadow-2xl sm:p-8">
+            <button
+              type="button"
+              aria-label="Close sign in dialog"
+              onClick={() => setSignInOpen(false)}
+              className="absolute right-4 top-4 grid h-9 w-9 cursor-pointer place-items-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
+            >
+              ✕
+            </button>
+            <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-zinc-500">Heliotrope</p>
+            <h2 id="home-signin-title" className="mt-2 text-2xl font-semibold tracking-tight text-white">
+              Sign in to continue
+            </h2>
+            <p className="mt-1 text-sm text-zinc-500">Use your email and password, or create an account.</p>
+            <EmailAuthForm auth={auth} destination="dashboard" onSuccess={() => setSignInOpen(false)} />
+          </div>
+        </div>
+      )}
     </main>
   );
 }
