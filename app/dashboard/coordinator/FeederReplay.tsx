@@ -6,6 +6,7 @@ import { getFeederReplay } from "@/lib/api/client";
 import type {
   CoordinationResult,
   EarlyDeparture,
+  FeederGridSource,
   FeederReplay as Replay,
   FeederScenario,
 } from "@/lib/api/types";
@@ -42,6 +43,24 @@ function fixed(value: number | null | undefined, places = 1) {
 
 function inr(value: number | null | undefined) {
   return value === null || value === undefined ? "—" : `₹${value.toFixed(2)}`;
+}
+
+function signedKg(delta: number) {
+  const clean = Math.abs(delta) < 0.0005 ? 0 : delta;
+  if (clean === 0) return "0.000 kg";
+  return `${clean > 0 ? "+" : "-"}${Math.abs(clean).toFixed(3)} kg`;
+}
+
+function signedInr(delta: number) {
+  const clean = Math.abs(delta) < 0.005 ? 0 : delta;
+  if (clean === 0) return "₹0.00";
+  return `${clean > 0 ? "+" : "-"}₹${Math.abs(clean).toFixed(2)}`;
+}
+
+function carbonTypeLabel(type: Replay["carbon"]["type"]) {
+  if (type === "LIVE") return "Live";
+  if (type === "AUDITED") return "Audited Dec 1 actuals";
+  return "Cached real snapshot";
 }
 
 const departurePlans = {
@@ -279,7 +298,7 @@ function ComparisonMatrix({ replay }: { replay: Replay }) {
         </table>
       </div>
       <p className={styles.provenanceNote}>
-        Carbon source: <strong>{replay.carbon.type === "LIVE" ? "Live" : "Cached real snapshot"}</strong> — {replay.carbon.label}
+        Carbon source: <strong>{carbonTypeLabel(replay.carbon.type)}</strong> — {replay.carbon.label}
         {replay.carbon.fetched_at ? ` · captured ${utcStamp(replay.carbon.fetched_at)}` : ""}
         {replay.carbon.url ? <> (<a href={replay.carbon.url}>NESO feed</a>)</> : null}
         {" · "}
@@ -347,7 +366,7 @@ function FeederChart({ replay, activeCoordinated, activeLabel }: {
         <div className={styles.plotLabels}>
           <span>Grid intensity in gCO₂/kWh</span>
           <span>
-            {replay.carbon.type === "LIVE" ? "Live" : "Cached real snapshot"} ·{" "}
+            {carbonTypeLabel(replay.carbon.type)} ·{" "}
             {replay.carbon.url ? <a href={replay.carbon.url}>{replay.carbon.label}</a> : replay.carbon.label}
             {replay.carbon.fetched_at ? ` · ${utcStamp(replay.carbon.fetched_at)}` : ""}
           </span>
@@ -412,17 +431,19 @@ function FeederChart({ replay, activeCoordinated, activeLabel }: {
   );
 }
 
-export default function FeederReplay({ initialScenario, initialFairness, initialDisruption, initialGuarantee }: {
+export default function FeederReplay({ initialScenario, initialFairness, initialDisruption, initialGuarantee, initialSource }: {
   initialScenario: FeederScenario;
   initialFairness: Fairness;
   initialDisruption: boolean;
   initialGuarantee: boolean;
+  initialSource: FeederGridSource;
 }) {
   const [selection, setSelection] = useState({
     scenario: initialScenario,
     fairness: initialFairness,
     disruption: initialDisruption,
     guarantee: initialGuarantee,
+    source: initialSource,
   });
   const [request, setRequest] = useState(0);
   const [result, setResult] = useState<{ request: number; data: Replay } | { request: number; error: string } | null>(null);
@@ -432,7 +453,13 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
 
   useEffect(() => {
     let active = true;
-    getFeederReplay(selection.scenario, selection.fairness, selection.disruption, selection.guarantee).then(
+    getFeederReplay(
+      selection.scenario,
+      selection.fairness,
+      selection.disruption,
+      selection.guarantee,
+      selection.source,
+    ).then(
       (data) => { if (active) setResult({ request, data }); },
       (reason: unknown) => {
         if (active) setResult({ request, error: reason instanceof Error ? reason.message : "Unable to load the feeder replay." });
@@ -441,11 +468,17 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
     return () => { active = false; };
   }, [request, selection]);
 
-  function update(scenario: FeederScenario, fairness: Fairness, disruption = false, guarantee = selection.guarantee) {
+  function update(
+    scenario: FeederScenario,
+    fairness: Fairness,
+    disruption = false,
+    guarantee = selection.guarantee,
+    source = selection.source,
+  ) {
     const nextGuarantee = scenario === "short-deadline" ? false : guarantee;
-    setSelection({ scenario, fairness, disruption, guarantee: nextGuarantee });
+    setSelection({ scenario, fairness, disruption, guarantee: nextGuarantee, source });
     setRequest((n) => n + 1);
-    const query = new URLSearchParams({ scenario, fairness });
+    const query = new URLSearchParams({ scenario, fairness, source });
     if (nextGuarantee) query.set("guarantee", "true");
     if (disruption) query.set("disruption", "true");
     window.history.replaceState(null, "", `?${query}`);
@@ -464,11 +497,11 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
     ? replay?.comparison.costs_inr.guaranteed
     : replay?.comparison.costs_inr.coordinated;
   const asapCostInr = replay?.comparison.costs_inr.asap;
-  const deltaCo2 = hasPlan && asap?.co2_kg != null && activeCoordinated?.metrics.total_co2_kg != null
-    ? asap.co2_kg - activeCoordinated.metrics.total_co2_kg
+  const co2Diff = hasPlan && asap?.co2_kg != null && activeCoordinated?.metrics.total_co2_kg != null
+    ? activeCoordinated.metrics.total_co2_kg - asap.co2_kg
     : null;
-  const deltaInr = hasPlan && asapCostInr != null && activeCostInr != null
-    ? asapCostInr - activeCostInr
+  const costDiff = hasPlan && asapCostInr != null && activeCostInr != null
+    ? activeCostInr - asapCostInr
     : null;
   const activeDepPlan = replay?.early_departure?.plans.find(
     (p) => p.id === (usingGuarantee ? "guaranteed" : "coordinated"),
@@ -485,14 +518,24 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
         <header className={styles.hero}>
           <div>
             <h1>Shared feeder coordinator</h1>
-            <p>Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery on live grid data.</p>
+            <p>Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery on real GB grid data.</p>
           </div>
           <div className={styles.context}>
-            <strong>{replay ? (replay.carbon.type === "LIVE" ? "Live NESO grid feed" : "Cached real snapshot") : "Live NESO grid feed"}</strong>
+            <strong>
+              {replay
+                ? (replay.carbon.type === "LIVE"
+                    ? "Live NESO grid feed"
+                    : replay.carbon.type === "AUDITED"
+                      ? "Audited Dec 1 NESO actuals"
+                      : "Cached real snapshot")
+                : selection.source === "audited"
+                  ? "Audited Dec 1 NESO actuals"
+                  : "Live NESO grid feed"}
+            </strong>
             <span>
               {replay
                 ? `${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC (${clockIst(replay.carbon.window_start)}–${clockIst(replay.carbon.window_end)} IST)`
-                : "Next 6 h (12 × 30-min slots) · MPERC ToD"}
+                : "6 h (12 × 30-min slots) · MPERC ToD"}
             </span>
           </div>
         </header>
@@ -501,6 +544,11 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
           <label>Scenario<select value={selection.scenario} disabled={loading} onChange={(e) => update(e.target.value === "short-deadline" ? "short-deadline" : "shared-feeder", selection.fairness)}>
             <option value="shared-feeder">Shared overnight charging (6 h)</option><option value="short-deadline">All bays due in two hours</option>
           </select></label>
+          <fieldset disabled={loading}>
+            <legend>Grid data</legend>
+            <button type="button" aria-pressed={selection.source === "live"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "live")}>Live NESO now</button>
+            <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "audited")}>Audited Dec 1 actuals</button>
+          </fieldset>
           {selection.scenario === "shared-feeder" && (
             <fieldset disabled={loading}>
               <legend>Readiness policy</legend>
@@ -508,19 +556,22 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
               <button type="button" aria-pressed={selection.guarantee} onClick={() => update(selection.scenario, selection.fairness, false, true)}>Minimum-charge guarantee</button>
             </fieldset>
           )}
+        </div>
+        <details className={styles.solverOptions}>
+          <summary>Solver options</summary>
           <fieldset disabled={loading}>
             <legend>Fairness objective</legend>
             <button type="button" aria-pressed={selection.fairness === "MAX"} onClick={() => update(selection.scenario, "MAX")}>Worst-case delay</button>
             <button type="button" aria-pressed={selection.fairness === "AVG"} onClick={() => update(selection.scenario, "AVG")}>Average delay</button>
           </fieldset>
-        </div>
+        </details>
         <div aria-busy={loading}>
-          {loading && <p role="status" className={styles.status}>Fetching live grid data and running the feeder comparison…</p>}
+          {loading && <p role="status" className={styles.status}>Loading real NESO grid data and running the feeder comparison…</p>}
           {error && (
             <section className={styles.diagnostic} role="alert" aria-labelledby="feeder-error-title">
-              <h2 id="feeder-error-title">Live grid data unavailable</h2>
-              <p>{error} Heliotrope does not fabricate synthetic carbon intensity when both the live NESO feed and a verified real snapshot are unavailable.</p>
-              <p><button type="button" onClick={() => setRequest((n) => n + 1)}>Retry live fetch</button></p>
+              <h2 id="feeder-error-title">Grid data unavailable</h2>
+              <p>{error} Heliotrope does not fabricate synthetic carbon intensity when real NESO data or a verified real snapshot is unavailable.</p>
+              <p><button type="button" onClick={() => setRequest((n) => n + 1)}>Retry fetch</button></p>
             </section>
           )}
           {!loading && replay && activeCoordinated && independent && asap && !error && <>
@@ -533,18 +584,16 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
                 <small>{activeDepPlan?.stranded_bays_at_checkpoint != null ? `${activeDepPlan.stranded_bays_at_checkpoint} stranded at Hour 2` : "All bays due at Hour 2"}</small>
               </div>
               <div>
-                <span>{deltaCo2 !== null && deltaCo2 < 0 ? "Delta vs. ASAP" : "Savings vs. ASAP"}</span>
-                <strong>
-                  {deltaCo2 === null
+                <span>Delta vs. ASAP</span>
+                <strong className={styles.deltaValue}>
+                  {co2Diff === null || costDiff === null
                     ? "—"
-                    : `${deltaCo2 >= 0 ? "" : "+"}${fixed(Math.abs(deltaCo2), 3)} kg · ${deltaInr !== null ? (deltaInr >= 0 ? inr(deltaInr) : `+${inr(Math.abs(deltaInr))}`) : "—"}`}
+                    : `CO₂: ${signedKg(co2Diff)} · Cost: ${signedInr(costDiff)}`}
                 </strong>
                 <small>
                   {usingGuarantee && readinessCost !== null
-                    ? `Readiness cost: ${readinessCost >= 0 ? "+" : ""}${fixed(readinessCost, 3)} kg CO₂ vs. pure carbon`
-                    : replay.carbon.type === "LIVE"
-                      ? `Live NESO · ${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC`
-                      : `Cached real snapshot · ${utcStamp(replay.carbon.fetched_at)}`}
+                    ? `Readiness cost: ${signedKg(readinessCost)} CO₂ vs. pure carbon`
+                    : `${carbonTypeLabel(replay.carbon.type)} · ${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC`}
                 </small>
               </div>
             </div>

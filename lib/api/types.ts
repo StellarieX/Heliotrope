@@ -334,6 +334,7 @@ export interface CoordinationResult {
 }
 
 export type FeederScenario = "shared-feeder" | "short-deadline";
+export type FeederGridSource = "live" | "audited";
 
 interface ReplayEvent {
   job_id: string;
@@ -383,7 +384,7 @@ export interface FeederReplay {
   deadline: string;
   active_plan: "coordinated" | "guaranteed";
   carbon: {
-    type: "LIVE" | "CACHED";
+    type: "LIVE" | "CACHED" | "AUDITED";
     label: string;
     url: string | null;
     fetched_at: string | null;

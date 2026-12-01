@@ -56,6 +56,7 @@ def _mock_live(monkeypatch, rows, start=DEC1_00Z_START):
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setattr(feeder_replay, "LIVE_CSV", tmp_path / "feeder-grid-live.csv")
+    monkeypatch.setattr(feeder_replay, "AUDITED_CSV", tmp_path / "feeder-grid.csv")
     _mock_live(monkeypatch, RECORDED_NESO_DEC1_00Z, DEC1_00Z_START)
     yield TestClient(app)
     feeder_replay.clear_replay_cache()
@@ -308,3 +309,35 @@ def test_network_failure_falls_back_to_verified_cached_snapshot_else_503(client,
     offline_resp = client.get("/api/v1/coordination/replay")
     assert offline_resp.status_code == 503
     assert offline_resp.json()["code"] == "provider_unavailable"
+
+
+def test_audited_source_requires_verified_sha256_else_503(client, monkeypatch):
+    # 1. Missing audited CSV returns HTTP 503 even when live mock is healthy.
+    missing = client.get("/api/v1/coordination/replay?source=audited")
+    assert missing.status_code == 503
+    assert missing.json()["code"] == "provider_unavailable"
+
+    # 2. Fetch audited snapshot with SHA-256 sidecar -> returns AUDITED Dec 1 benchmarks.
+    monkeypatch.setattr(feeder_replay, "_fetch_neso_rows", lambda _url: RECORDED_NESO_DEC1_00Z)
+    feeder_replay.fetch_audited_snapshot(feeder_replay.AUDITED_CSV)
+    feeder_replay.clear_replay_cache()
+
+    ok = client.get("/api/v1/coordination/replay?source=audited&guarantee=true")
+    assert ok.status_code == 200
+    payload = ok.json()
+    assert payload["carbon"]["type"] == "AUDITED"
+    assert payload["carbon"]["label"] == feeder_replay.AUDITED_SOURCE
+    assert payload["carbon"]["window_start"] == DEC1_00Z_START.isoformat()
+    assert payload["early_departure"]["co2_saved_vs_asap_kg"] == pytest.approx(0.216)
+    assert payload["early_departure"]["cost_saved_vs_asap_inr"] == pytest.approx(44.80)
+
+    # 3. Tampering with SHA-256 sidecar returns HTTP 503, never synthetic.
+    audited_meta_path = feeder_replay.live_meta_path(feeder_replay.AUDITED_CSV)
+    meta = json.loads(audited_meta_path.read_text(encoding="utf-8"))
+    meta["sha256"] = "0" * 64
+    audited_meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    feeder_replay.clear_replay_cache()
+
+    tampered = client.get("/api/v1/coordination/replay?source=audited")
+    assert tampered.status_code == 503
+    assert tampered.json()["code"] == "provider_unavailable"

@@ -39,6 +39,10 @@
 .controls select { display: block; margin-top: .3rem; }
 .controls legend { margin-bottom: .3rem; }
 .controls fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: .25rem; }
+.solverOptions { padding: 0 0 1rem; font-size: .84rem; }
+.solverOptions summary { cursor: pointer; color: var(--muted); font-weight: 600; width: fit-content; min-height: 2rem; display: inline-flex; align-items: center; }
+.solverOptions fieldset { border: 0; padding: .4rem 0 0; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: .25rem; }
+.solverOptions legend { font-size: .8rem; font-weight: 650; margin-bottom: .3rem; color: var(--muted); }
 .shell :is(button, select) {
   min-height: 2.75rem;
   padding: .45rem .85rem;
@@ -61,6 +65,7 @@
 .readout > div:last-child { border-right: 0; }
 .readout span, .readout small { display: block; color: var(--muted); font-size: .82rem; }
 .readout strong { display: block; margin: .15rem 0; font-size: clamp(1.3rem, 2.5vw, 1.85rem); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.readout .deltaValue { font-size: clamp(1rem, 1.55vw, 1.22rem); line-height: 1.35; }
 .readout .limit, .limit { color: var(--red); }
 .readyText { color: var(--teal); font-weight: 600; }
 .strandedText { color: var(--red); font-weight: 600; }

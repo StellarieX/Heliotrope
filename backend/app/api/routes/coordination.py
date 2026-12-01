@@ -13,7 +13,7 @@ from ...domain.coordination import CoordinationRequest, FairnessMode
 from ...services.carbon_provider import ProviderNotAvailable
 from ...services.carbon_service import CarbonBadRequest, CarbonService, CarbonUnavailable
 from ...services.coordinator import CoordinationError, MultiUserCoordinator
-from ...services.feeder_replay import ReplayCase, run_replay
+from ...services.feeder_replay import GridSource, ReplayCase, run_replay
 from ...services.providers.csv_provider import ProviderDataInvalid
 from ...services.scheduler_normalizer import NormalizationError
 
@@ -27,12 +27,13 @@ def feeder_replay(
     fairness: FairnessMode = FairnessMode.MAX,
     disruption: bool = False,
     guarantee: bool = False,
+    source: GridSource = "live",
 ):
     try:
-        return run_replay(scenario, fairness, disruption, guarantee)
+        return run_replay(scenario, fairness, disruption, guarantee, source=source)
     except (ProviderNotAvailable, ProviderDataInvalid) as exc:
         return _err(
-            str(exc) or "Live grid carbon intensity is unavailable",
+            str(exc) or "Grid carbon intensity is unavailable",
             "provider_unavailable",
             503,
         )

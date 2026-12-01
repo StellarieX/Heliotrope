@@ -6,7 +6,7 @@ When flexible loads such as EV chargers optimize independently against the same 
 
 ## Core capabilities
 
-- **Shared feeder coordinator (`/dashboard/coordinator`)**: Evaluates four scheduling policies on the live next 6 hours (12 × 30-minute slots from NESO Great Britain) — independent carbon-greedy, centralized earliest-feasible (ASAP), pure carbon-aware coordinated CP-SAT, and two-stage minimum-charge guarantee CP-SAT — without requiring login or database setup.
+- **Shared feeder coordinator (`/dashboard/coordinator`)**: Evaluates four scheduling policies on real GB grid data (`Live NESO now` via `/fw24h` or `Audited Dec 1 actuals`) — independent carbon-greedy, centralized earliest-feasible (ASAP), pure carbon-aware coordinated CP-SAT, and two-stage minimum-charge guarantee CP-SAT — without requiring login or database setup.
 - **Hour-2 minimum-charge guarantee**: Splits each 8 kWh charge into a mandatory `4 kWh` Stage 1 floor (`00:00–02:00 UTC`) and a `4 kWh` Stage 2 remainder (`02:00–06:00 UTC`) with disjoint release/deadline boundaries and a runtime `<= 8 kW` per-bay non-overlap guard. The interactive unplug inspector lets you pick any bay (`Bay 1`–`Bay 6`) and unplug time to measure stranded drivers and the exact carbon cost of readiness.
 - **Time-of-Day tariff accounting**: Computes charging-energy cost in INR (`₹`, excluding fixed background demand) alongside CO₂ using a Madhya Pradesh (`MPERC FY 2026-27 HT`) ToD reference profile in IST (`05:30–11:30 IST`: Night `₹7.00/kWh`, Peak `₹8.40/kWh`, Solar `₹5.60/kWh`), keeping grid carbon and tariff provenance strictly separated.
 - **Receding-horizon recovery & infeasibility proofs**: Simulates a missed charger start, preserves committed slots and atomic contiguity via `RecedingHorizon`, and proves infeasibility with a verified 1-hour relaxation test when six bays (48 kWh) cannot fit inside a 2-hour window (36 kWh headroom).
@@ -50,12 +50,12 @@ python -m pip install -r backend/requirements.lock -e "./backend[dev]"
 python -m uvicorn app.main:app --app-dir backend --port 8000
 ```
 
-Open `http://localhost:3000/dashboard/coordinator`. It fetches the live next 6 hours from the public NESO Carbon Intensity API (`fw24h`, cached in memory for 10 minutes and persisted with a SHA-256 sidecar at `backend/data/feeder-grid-live.csv` + `.meta.json`). If NESO is unreachable, it falls back only to the last SHA-256-verified cached snapshot and returns HTTP `503` if none is available (no synthetic fallback). No Supabase credentials are required for the coordinator.
+Open `http://localhost:3000/dashboard/coordinator`. By default (`source=live`), it fetches the live next 6 hours from the public NESO Carbon Intensity API (`fw24h`, cached in memory for 10 minutes and persisted with a SHA-256 sidecar at `backend/data/feeder-grid-live.csv` + `.meta.json`), falling back only to the last SHA-256-verified cached snapshot and returning HTTP `503` if neither is available. Switch `Grid data` to **Audited Dec 1 actuals** (`source=audited`) to replay the SHA-256-verified historical Dec 1, 2026 NESO snapshot (`backend/data/feeder-grid.csv` + `.meta.json`). Neither mode fabricates synthetic carbon data, and no Supabase credentials are required for the coordinator.
 
-To warm or refresh the local verified live snapshot from the CLI, run:
+To warm or refresh the local verified live and audited Dec 1 snapshots from the CLI, run:
 
 ```sh
-python backend/scripts/fetch_feeder_grid.py
+python backend/scripts/fetch_feeder_grid.py --source all
 ```
 
 For Google sign-in and persisted household schedules, see [Supabase setup](docs/SETUP.md#enable-the-household-dashboard).

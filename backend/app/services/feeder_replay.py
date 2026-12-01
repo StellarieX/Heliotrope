@@ -33,6 +33,7 @@ from .schedulers.asap import ASAPScheduler
 
 
 ReplayCase = Literal["shared-feeder", "short-deadline"]
+GridSource = Literal["live", "audited"]
 CAPACITY_KW = 20
 BASELINE_KW = 2
 SLOT = timedelta(minutes=30)
@@ -40,7 +41,12 @@ SLOT_COUNT = 12
 NESO_API_BASE = "https://api.carbonintensity.org.uk/intensity"
 LIVE_SOURCE = "NESO Carbon Intensity API, Great Britain (Live)"
 CACHED_SOURCE = "NESO Carbon Intensity API (Cached real snapshot)"
+AUDITED_SOURCE = "NESO Carbon Intensity API, Great Britain (Dec 1, 2026 actuals)"
+AUDITED_DATE = "2026-12-01"
+AUDITED_START = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+AUDITED_URL = f"{NESO_API_BASE}/date/{AUDITED_DATE}"
 LIVE_CSV = Path(__file__).resolve().parents[2] / "data" / "feeder-grid-live.csv"
+AUDITED_CSV = Path(__file__).resolve().parents[2] / "data" / "feeder-grid.csv"
 LIVE_CACHE_TTL_SECONDS = 600
 FEASIBLE = (ScheduleStatus.OPTIMAL, ScheduleStatus.FEASIBLE)
 COORDINATOR = MultiUserCoordinator()
@@ -133,7 +139,15 @@ def _persist_live_snapshot(csv_path: Path, points: list[CarbonPoint], meta: dict
     meta_pending.replace(meta_path)
 
 
-def _load_verified_cached_snapshot(csv_path: Path) -> tuple[CarbonSignal, dict] | None:
+def _load_verified_disk_snapshot(
+    csv_path: Path,
+    *,
+    prov_type: Literal["CACHED", "AUDITED"],
+    source_label: str,
+    default_start: datetime | None = None,
+    default_fetched_at: str | None = None,
+    default_url: str | None = None,
+) -> tuple[CarbonSignal, dict] | None:
     meta_path = live_meta_path(csv_path)
     if not csv_path.is_file() or not meta_path.is_file():
         return None
@@ -144,28 +158,88 @@ def _load_verified_cached_snapshot(csv_path: Path) -> tuple[CarbonSignal, dict] 
         return None
     if not isinstance(meta, dict) or meta.get("sha256") != actual_sha:
         return None
+
     raw_start = meta.get("start")
-    fetched_at = meta.get("fetched_at")
-    if not isinstance(raw_start, str) or not isinstance(fetched_at, str) or not fetched_at.strip():
+    if isinstance(raw_start, str) and raw_start.strip():
+        try:
+            snap_start = datetime.fromisoformat(raw_start.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except ValueError:
+            return None
+    elif default_start is not None:
+        snap_start = default_start
+    else:
         return None
+
+    raw_fetched = meta.get("fetched_at") or meta.get("date") or default_fetched_at
+    if not isinstance(raw_fetched, str) or not raw_fetched.strip():
+        return None
+
+    end = snap_start + SLOT_COUNT * SLOT
     try:
-        cached_start = datetime.fromisoformat(raw_start.replace("Z", "+00:00")).astimezone(timezone.utc)
-        end = cached_start + SLOT_COUNT * SLOT
-        points, _, _ = CSVProvider(CSVConfig(path=str(csv_path))).get_signal(cached_start, end, 30)
+        points, _, _ = CSVProvider(CSVConfig(path=str(csv_path))).get_signal(snap_start, end, 30)
     except (ValueError, ProviderDataInvalid):
         return None
     for p in points:
-        p.source = CACHED_SOURCE
+        p.source = source_label
+        if prov_type == "AUDITED":
+            p.is_forecast = False
+            p.quality = Quality.MEASURED
     url = meta.get("url")
+    resolved_url = url.strip() if isinstance(url, str) and url.strip() else default_url
     provenance = {
-        "type": "CACHED",
-        "label": CACHED_SOURCE,
-        "url": url.strip() if isinstance(url, str) and url.strip() else None,
-        "fetched_at": fetched_at.strip(),
-        "window_start": cached_start.isoformat(),
+        "type": prov_type,
+        "label": source_label,
+        "url": resolved_url,
+        "fetched_at": raw_fetched.strip(),
+        "window_start": snap_start.isoformat(),
         "window_end": end.isoformat(),
     }
-    return CarbonSignal(start=cached_start, end=end, resolution_minutes=30, points=points, source=CACHED_SOURCE), provenance
+    return CarbonSignal(start=snap_start, end=end, resolution_minutes=30, points=points, source=source_label), provenance
+
+
+def _load_verified_cached_snapshot(csv_path: Path) -> tuple[CarbonSignal, dict] | None:
+    return _load_verified_disk_snapshot(
+        csv_path,
+        prov_type="CACHED",
+        source_label=CACHED_SOURCE,
+    )
+
+
+def _load_verified_audited_snapshot(csv_path: Path) -> tuple[CarbonSignal, dict] | None:
+    return _load_verified_disk_snapshot(
+        csv_path,
+        prov_type="AUDITED",
+        source_label=AUDITED_SOURCE,
+        default_start=AUDITED_START,
+        default_fetched_at=AUDITED_DATE,
+        default_url=AUDITED_URL,
+    )
+
+
+def fetch_audited_snapshot(csv_path: Path = AUDITED_CSV) -> tuple[CarbonSignal, dict]:
+    """Fetch the historical Dec 1, 2026 NESO actuals and persist with a SHA-256 sidecar."""
+    rows = _fetch_neso_rows(AUDITED_URL)
+    points = _parse_neso_rows(rows, AUDITED_START)
+    for p in points:
+        p.source = AUDITED_SOURCE
+        p.is_forecast = False
+        p.quality = Quality.MEASURED
+    fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    _persist_live_snapshot(
+        csv_path,
+        points,
+        {
+            "source": "NESO Carbon Intensity API, Great Britain",
+            "url": AUDITED_URL,
+            "date": AUDITED_DATE,
+            "start": AUDITED_START.isoformat(),
+            "fetched_at": fetched_at,
+        },
+    )
+    loaded = _load_verified_audited_snapshot(csv_path)
+    if loaded is None:
+        raise ProviderNotAvailable("Audited NESO snapshot could not be verified after writing.")
+    return loaded
 
 
 def clear_replay_cache() -> None:
@@ -212,7 +286,15 @@ def tariff_metadata() -> dict:
     }
 
 
-def replay_signal() -> tuple[CarbonSignal, dict]:
+def replay_signal(source: GridSource = "live") -> tuple[CarbonSignal, dict]:
+    if source == "audited":
+        audited = _load_verified_audited_snapshot(AUDITED_CSV)
+        if audited is None:
+            raise ProviderNotAvailable(
+                "Audited Dec 1 NESO snapshot is missing or failed SHA-256 verification. Run fetch_feeder_grid.py --source audited."
+            )
+        return audited
+
     global _live_cache
     start = _current_slot_start()
     end = start + SLOT_COUNT * SLOT
@@ -520,8 +602,9 @@ def run_replay(
     fairness: FairnessMode,
     disruption: bool = False,
     guarantee: bool = False,
+    source: GridSource = "live",
 ) -> dict:
-    signal, provenance = replay_signal()
+    signal, provenance = replay_signal(source=source)
     points_key = tuple(
         (p.time.isoformat(), int(round(p.gco2_per_kwh)), bool(p.is_forecast))
         for p in signal.points

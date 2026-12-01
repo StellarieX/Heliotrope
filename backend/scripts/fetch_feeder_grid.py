@@ -1,15 +1,42 @@
-"""Fetch and persist the live 6-hour NESO window for the shared-feeder coordinator."""
+"""Fetch and persist real NESO grid snapshots for the shared-feeder coordinator."""
 
-from app.services.feeder_replay import LIVE_CSV, clear_replay_cache, live_meta_path, replay_signal
+import argparse
+from typing import Literal
+
+from app.services.feeder_replay import (
+    AUDITED_CSV,
+    LIVE_CSV,
+    clear_replay_cache,
+    fetch_audited_snapshot,
+    live_meta_path,
+    replay_signal,
+)
 
 
 def main() -> None:
-    clear_replay_cache()
-    signal, provenance = replay_signal()
-    print(
-        f"Saved {len(signal.points)} NESO slots ({provenance['window_start']} to "
-        f"{provenance['window_end']}) to {LIVE_CSV} (meta: {live_meta_path(LIVE_CSV)})"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--source",
+        choices=("live", "audited", "all"),
+        default="all",
+        help="Which verified NESO dataset to fetch and persist (default: all).",
     )
+    args = parser.parse_args()
+    target: Literal["live", "audited", "all"] = args.source
+
+    clear_replay_cache()
+    if target in ("live", "all"):
+        signal, provenance = replay_signal(source="live")
+        print(
+            f"Saved {len(signal.points)} live NESO slots ({provenance['window_start']} to "
+            f"{provenance['window_end']}) to {LIVE_CSV} (meta: {live_meta_path(LIVE_CSV)})"
+        )
+    if target in ("audited", "all"):
+        signal, provenance = fetch_audited_snapshot(AUDITED_CSV)
+        print(
+            f"Saved {len(signal.points)} audited NESO slots ({provenance['window_start']} to "
+            f"{provenance['window_end']}) to {AUDITED_CSV} (meta: {live_meta_path(AUDITED_CSV)})"
+        )
 
 
 if __name__ == "__main__":

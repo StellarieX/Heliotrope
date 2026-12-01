@@ -149,12 +149,14 @@ export function getFeederReplay(
   fairness: "AVG" | "MAX",
   disruption: boolean,
   guarantee = false,
+  source: "live" | "audited" = "live",
 ): Promise<FeederReplay> {
   const query = new URLSearchParams({
     scenario,
     fairness,
     disruption: String(disruption),
     guarantee: String(guarantee),
+    source,
   });
   return getJson<FeederReplay>(`/api/v1/coordination/replay?${query}`);
 }

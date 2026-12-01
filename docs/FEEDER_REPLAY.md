@@ -30,15 +30,16 @@ Use the **Unplug a bay** controls (`Bay 1`–`Bay 6` buttons and time slider) to
 
 ## Recovery and infeasibility
 
-**Simulate missed start** advances the replay clock 30 minutes from the first planned start and marks one started bay as `MISSED`. The receding-horizon planner accounts for already-delivered or completed allocations and replans the remaining work while preserving frozen commitments, feeder capacity, per-bay `<= 8 kW` bounds, atomic slot contiguity, total energy (`48 kWh`), and deadlines. Under `guarantee=true` on the historical snapshot (`started = slot 0`), recovery returns `OPTIMAL` (`18 kW` peak). On the synthetic profile (`started = slot 1`), only 4 bay-slots remain before Hour 2 for 5 remaining floors, so `_recover` reports `INFEASIBLE` without relaxing the Hour-2 deadline.
+**Simulate missed start** advances the replay clock 30 minutes from the first planned start and marks one started bay as `MISSED`. The receding-horizon planner accounts for already-delivered or completed allocations and replans the remaining work while preserving frozen commitments, feeder capacity, per-bay `<= 8 kW` bounds, atomic slot contiguity, total energy (`48 kWh`), and deadlines. Under `guarantee=true` on the audited Dec 1 snapshot (`started = slot 0`), recovery returns `OPTIMAL` (`18 kW` peak). On a falling intensity curve where Stage 1 starts at slot 1 (`started = slot 1`), only 4 bay-slots remain before Hour 2 for 5 remaining floors, so `_recover` reports `INFEASIBLE` without relaxing the Hour-2 deadline.
 
 **All bays due in two hours** (`scenario=short-deadline`) requests `48 kWh` inside a 2-hour window with at most `36 kWh` of charging headroom. The solver proves `INFEASIBLE`, then verifies a 1-hour deadline extension (`OPTIMAL` / `FEASIBLE`).
 
-## Live intensity, offline cache, and ToD tariff provenance
+## Live and audited grid data, offline cache, and ToD tariff provenance
 
-The coordinator fetches the next 6 hours (12 half-hourly slots starting at the current 30-minute UTC boundary) from `https://api.carbonintensity.org.uk/intensity/{start_iso}/fw24h`, reading `intensity.actual` when available and `intensity.forecast` for upcoming half-hours (`type: "LIVE"`, labeled `"NESO Carbon Intensity API, Great Britain (Live)"`). Responses are cached in memory for 10 minutes and atomically persisted with a SHA-256 sidecar to `backend/data/feeder-grid-live.csv` and `backend/data/feeder-grid-live.meta.json`.
+Two 100% real-data modes are selectable via `source`:
 
-If the live NESO request fails, the backend falls back only to the last SHA-256-verified snapshot on disk (`type: "CACHED"`, labeled `"NESO Carbon Intensity API (Cached real snapshot)"` with its capture timestamp). If neither the live feed nor a verified cached snapshot is available, it raises `ProviderNotAvailable` and returns HTTP `503` without fabricating synthetic carbon data. Run `python backend/scripts/fetch_feeder_grid.py` to refresh the verified snapshot from the CLI.
+- **`source=live` (default)**: Fetches the next 6 hours (12 half-hourly slots starting at the current 30-minute UTC boundary) from `https://api.carbonintensity.org.uk/intensity/{start_iso}/fw24h`, reading `intensity.actual` when available and `intensity.forecast` for upcoming half-hours (`type: "LIVE"`, labeled `"NESO Carbon Intensity API, Great Britain (Live)"`). Responses are cached in memory for 10 minutes and atomically persisted with a SHA-256 sidecar to `backend/data/feeder-grid-live.csv` and `backend/data/feeder-grid-live.meta.json`. If the live NESO request fails, the backend falls back only to that last SHA-256-verified snapshot on disk (`type: "CACHED"`, labeled `"NESO Carbon Intensity API (Cached real snapshot)"` with its capture timestamp), returning HTTP `503` if neither is available.
+- **`source=audited`**: Loads the SHA-256-verified historical December 1, 2026 NESO actuals from `backend/data/feeder-grid.csv` and `backend/data/feeder-grid.meta.json` (`type: "AUDITED"`), returning HTTP `503` if missing or unverified. Run `python backend/scripts/fetch_feeder_grid.py --source all` to refresh both verified snapshots from the CLI. Neither mode ever fabricates synthetic carbon data.
 
 Estimated charging emissions sum each slot’s charging energy (`kWh`) times its grid intensity (`gCO₂/kWh`) divided by `1,000`. Charging-only electricity cost (`₹`) uses the reference `MPERC FY 2026-27 HT` Time-of-Day tariff evaluated in IST (`UTC+5:30`): Night (`22:00–06:00 IST`) at `₹7.00/kWh`, Peak (`06:00–09:00`, `17:00–22:00 IST`) at `₹8.40/kWh` (`+20%`), and Solar (`09:00–17:00 IST`) at `₹5.60/kWh` (`-20%`). The `2 kW` background demand is excluded from both CO₂ and INR totals.
 
@@ -58,7 +59,7 @@ Observed on the December 1, 2026 historical snapshot (`fairness=MAX`):
 ## Reproduce the results
 
 ```sh
-curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=MAX'
-curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=MAX&guarantee=true&disruption=true'
+curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=MAX&source=live'
+curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=MAX&source=audited&guarantee=true&disruption=true'
 curl 'http://localhost:8000/api/v1/coordination/replay?scenario=short-deadline&fairness=MAX'
 ```

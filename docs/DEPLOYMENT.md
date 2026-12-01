@@ -6,7 +6,7 @@ Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` on the
 
 For the Vercel same-origin rewrite, set `BACKEND_URL` and leave `NEXT_PUBLIC_BACKEND_URL` unset. Configure exact CORS origins if calling the backend cross-origin. Render's Blueprint lists required backend variables.
 
-The shared feeder replay serves the synthetic profile on a standard backend image. To use the historical profile, provide the downloaded CSV as `data/feeder-grid.csv` relative to the backend runtime root (`/srv` in the Docker image). The build copies the application code and leaves the local snapshot outside the image. The replay reads the file locally, independently of `CARBON_PROVIDER`. [Historical snapshot setup](FEEDER_REPLAY.md#historical-intensity)
+The shared feeder replay fetches live NESO `fw24h` carbon intensity (`source=live`, cached with a SHA-256 sidecar at `data/feeder-grid-live.csv` + `.meta.json`) and optionally replays the audited December 1, 2026 snapshot (`source=audited`, loaded from `data/feeder-grid.csv` + `.meta.json` relative to the backend runtime root `/srv` in the Docker image). Run `python backend/scripts/fetch_feeder_grid.py --source all` before booting offline or audited containers; both modes return HTTP `503` when no verified real dataset is available and operate independently of `CARBON_PROVIDER`. [Grid data sources and snapshot setup](FEEDER_REPLAY.md#live-and-audited-grid-data-offline-cache-and-tod-tariff-provenance)
 
 ## Importing historical data
 
