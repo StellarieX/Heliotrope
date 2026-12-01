@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.0 — Live & audited NESO grid feeds, Email/Password auth, and unified dark coordinator UI (2026-12-01)
+
+- **Live NESO grid integration & zero synthetic fallback.** Replaced all synthetic feeder carbon data with real half-hourly NESO Great Britain `/fw24h` data (`type: "LIVE"`), 10-minute in-memory caching, atomic SHA-256 disk persistence (`backend/data/feeder-grid-live.csv`), verified offline cached fallback (`type: "CACHED"`), and HTTP `503` when verified real data is unavailable.
+- **Dual real-data modes (`source=live` & `source=audited`).** Added `Grid data` selector (`Live NESO now` vs `Audited Dec 1 actuals`) backed by SHA-256-verified historical Dec 1 actuals (`backend/data/feeder-grid.csv`, baked into the production Docker image via `backend/scripts/fetch_feeder_grid.py --source audited`).
+- **Signed delta readout & streamlined controls.** Replaced `"Savings vs. ASAP"` with independent signed CO₂ and INR deltas (`Delta vs. ASAP`) so rising-cost intervals format cleanly (`+₹X.XX`), and moved fairness objective selection into a compact `Solver options` disclosure.
+- **Email & Password authentication.** Replaced Google OAuth with Supabase Email + Password sign-in and account creation (`lib/supabase.ts`, `EmailAuthForm`, `/`, `/dashboard`, `/account`, `/auth/callback`), including inline password confirmation for account deletion and HTTP `404` fast-fail in `waitForBackend`.
+- **Authenticated dark coordinator UI/UX.** Gated `/dashboard/coordinator` behind login and redesigned the workspace in Heliotrope's `#000000` / `#0a0a0a` dark theme with hairline grid backdrop, segmented pill controls, dark feeder chart + grid intensity/ToD strips, and `375 px` mobile responsiveness.
+- **Documentation & tests.** Rewrote `README.md` and `docs/*` to match verified `v0.6.0` architecture and benchmarks, and added unit + E2E tests covering live/cached/audited NESO provenance and SHA-256 verification.
+
 ## v0.5.0 — Shared feeder coordinator, minimum-charge guarantee, and Supabase migration (2026-12-01)
 
 - **Shared feeder coordinator (`/dashboard/coordinator`, `GET /api/v1/coordination/replay`).** Compares independent carbon-greedy herding (50 kW peak, 60 min overload), centralized ASAP (18 kW), pure carbon-aware coordinated CP-SAT (18 kW), and a two-stage minimum-charge guarantee (`4 kWh` by Hour 2, `8 kWh` by Hour 6) with disjoint stage windows and a per-bay `<= 8 kW` non-overlap guard.
