@@ -382,7 +382,14 @@ export interface FeederReplay {
   required_kwh: number;
   deadline: string;
   active_plan: "coordinated" | "guaranteed";
-  carbon: { type: "SYNTHETIC" | "AVERAGE"; label: string; url: string | null };
+  carbon: {
+    type: "LIVE" | "CACHED";
+    label: string;
+    url: string | null;
+    fetched_at: string | null;
+    window_start: string;
+    window_end: string;
+  };
   tariff: FeederTariffInfo;
   slots: Array<{
     timestamp: string;

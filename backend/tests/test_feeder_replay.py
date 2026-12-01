@@ -1,6 +1,7 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+from urllib.error import URLError
 
 from fastapi.testclient import TestClient
 import pytest
@@ -9,47 +10,79 @@ from app.domain.coordination import FairnessMode
 from app.main import app
 from app.services import feeder_readiness, feeder_replay
 
-NESO_DEC1_ACTUALS = (75, 76, 75, 75, 74, 66, 64, 63, 62, 67, 70, 83)
+# Recorded NESO Great Britain half-hourly payloads (2026-12-01).
+RECORDED_NESO_DEC1_00Z = [
+    {"from": "2026-12-01T00:00Z", "to": "2026-12-01T00:30Z", "intensity": {"forecast": 69, "actual": 75, "index": "low"}},
+    {"from": "2026-12-01T00:30Z", "to": "2026-12-01T01:00Z", "intensity": {"forecast": 71, "actual": 76, "index": "low"}},
+    {"from": "2026-12-01T01:00Z", "to": "2026-12-01T01:30Z", "intensity": {"forecast": 73, "actual": 75, "index": "low"}},
+    {"from": "2026-12-01T01:30Z", "to": "2026-12-01T02:00Z", "intensity": {"forecast": 73, "actual": 75, "index": "low"}},
+    {"from": "2026-12-01T02:00Z", "to": "2026-12-01T02:30Z", "intensity": {"forecast": 71, "actual": 74, "index": "low"}},
+    {"from": "2026-12-01T02:30Z", "to": "2026-12-01T03:00Z", "intensity": {"forecast": 68, "actual": 66, "index": "low"}},
+    {"from": "2026-12-01T03:00Z", "to": "2026-12-01T03:30Z", "intensity": {"forecast": 64, "actual": 64, "index": "low"}},
+    {"from": "2026-12-01T03:30Z", "to": "2026-12-01T04:00Z", "intensity": {"forecast": 63, "actual": 63, "index": "low"}},
+    {"from": "2026-12-01T04:00Z", "to": "2026-12-01T04:30Z", "intensity": {"forecast": 63, "actual": 62, "index": "low"}},
+    {"from": "2026-12-01T04:30Z", "to": "2026-12-01T05:00Z", "intensity": {"forecast": 67, "actual": 67, "index": "low"}},
+    {"from": "2026-12-01T05:00Z", "to": "2026-12-01T05:30Z", "intensity": {"forecast": 71, "actual": 70, "index": "low"}},
+    {"from": "2026-12-01T05:30Z", "to": "2026-12-01T06:00Z", "intensity": {"forecast": 80, "actual": 83, "index": "low"}},
+]
+
+# Recorded NESO /fw24h mixed actual + forecast response (2026-12-01T16:00Z).
+RECORDED_NESO_DEC1_16Z_FW24H = [
+    {"from": "2026-12-01T15:30Z", "to": "2026-12-01T16:00Z", "intensity": {"forecast": 131, "actual": 129, "index": "moderate"}},
+    {"from": "2026-12-01T16:00Z", "to": "2026-12-01T16:30Z", "intensity": {"forecast": 128, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T16:30Z", "to": "2026-12-01T17:00Z", "intensity": {"forecast": 129, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T17:00Z", "to": "2026-12-01T17:30Z", "intensity": {"forecast": 132, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T17:30Z", "to": "2026-12-01T18:00Z", "intensity": {"forecast": 135, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T18:00Z", "to": "2026-12-01T18:30Z", "intensity": {"forecast": 135, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T18:30Z", "to": "2026-12-01T19:00Z", "intensity": {"forecast": 138, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T19:00Z", "to": "2026-12-01T19:30Z", "intensity": {"forecast": 139, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T19:30Z", "to": "2026-12-01T20:00Z", "intensity": {"forecast": 140, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T20:00Z", "to": "2026-12-01T20:30Z", "intensity": {"forecast": 136, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T20:30Z", "to": "2026-12-01T21:00Z", "intensity": {"forecast": 132, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T21:00Z", "to": "2026-12-01T21:30Z", "intensity": {"forecast": 127, "actual": None, "index": "moderate"}},
+    {"from": "2026-12-01T21:30Z", "to": "2026-12-01T22:00Z", "intensity": {"forecast": 121, "actual": None, "index": "moderate"}},
+]
+
+DEC1_00Z_START = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+DEC1_16Z_START = datetime(2026, 12, 1, 16, 0, tzinfo=timezone.utc)
 
 
-def _write_snapshot(csv_path, values, *, with_meta: bool = False, sha_override: str | None = None):
-    header = "timestamp,carbon_intensity_gco2_per_kwh\n"
-    samples = [
-        f"{(feeder_replay.HISTORICAL_START + i * feeder_replay.SLOT).isoformat()},{value}\n"
-        for i, value in enumerate(values)
-    ]
-    csv_path.write_text(header + "".join(samples), encoding="utf-8")
-    if with_meta:
-        sha = sha_override if sha_override is not None else hashlib.sha256(csv_path.read_bytes()).hexdigest()
-        meta_path = feeder_replay.historical_meta_path(csv_path)
-        meta_path.write_text(
-            json.dumps(
-                {
-                    "source": feeder_replay.HISTORICAL_SOURCE,
-                    "url": feeder_replay.HISTORICAL_URL,
-                    "date": "2026-12-01",
-                    "sha256": sha,
-                }
-            ),
-            encoding="utf-8",
-        )
+def _mock_live(monkeypatch, rows, start=DEC1_00Z_START):
+    monkeypatch.setattr(feeder_replay, "_current_slot_start", lambda now=None: start)
+    monkeypatch.setattr(feeder_replay, "_fetch_neso_rows", lambda url: rows)
+    feeder_replay.clear_replay_cache()
 
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
-    monkeypatch.setattr(feeder_replay, "HISTORICAL_CSV", tmp_path / "grid.csv")
-    feeder_replay._run_replay.cache_clear()
+    monkeypatch.setattr(feeder_replay, "LIVE_CSV", tmp_path / "feeder-grid-live.csv")
+    _mock_live(monkeypatch, RECORDED_NESO_DEC1_00Z, DEC1_00Z_START)
     yield TestClient(app)
-    feeder_replay._run_replay.cache_clear()
+    feeder_replay.clear_replay_cache()
 
 
-def test_comparison_accounts_for_same_charging_energy(client):
+def test_live_fetch_persists_verified_csv_and_accounts_for_energy_and_inr(client):
+    assert not hasattr(feeder_replay, "SYNTHETIC_INTENSITY")
+
     data = client.get("/api/v1/coordination/replay").json()
     comparison = data["comparison"]
     independent = comparison["independent"]["metrics"]
     coordinated = comparison["coordinated"]["metrics"]
     guaranteed = comparison["guaranteed"]["metrics"]
-    assert data["carbon"]["type"] == "SYNTHETIC"
+
+    assert data["carbon"]["type"] == "LIVE"
+    assert data["carbon"]["label"] == feeder_replay.LIVE_SOURCE
+    assert data["carbon"]["url"] == feeder_replay.live_neso_url(DEC1_00Z_START)
+    assert data["carbon"]["fetched_at"] is not None
+    assert data["carbon"]["window_start"] == DEC1_00Z_START.isoformat()
+
+    # Live fetch persisted CSV and matching SHA-256 sidecar.
+    assert feeder_replay.LIVE_CSV.is_file()
+    meta_path = feeder_replay.live_meta_path(feeder_replay.LIVE_CSV)
+    assert meta_path.is_file()
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["sha256"] == hashlib.sha256(feeder_replay.LIVE_CSV.read_bytes()).hexdigest()
+
     assert data["tariff"]["label"] == feeder_replay.MPERC_TARIFF_LABEL
     assert data["tariff"]["currency"] == "INR"
     assert independent["peak_kw"] == 50
@@ -84,15 +117,27 @@ def test_comparison_accounts_for_same_charging_energy(client):
     assert comparison["costs_inr"]["coordinated"] < comparison["costs_inr"]["asap"]
 
 
+def test_live_fw24h_prefers_actual_else_forecast_and_handles_evening_curve(client, monkeypatch):
+    _mock_live(monkeypatch, RECORDED_NESO_DEC1_16Z_FW24H, DEC1_16Z_START)
+    resp = client.get("/api/v1/coordination/replay?guarantee=true&disruption=true")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["carbon"]["type"] == "LIVE"
+    assert data["slots"][0]["timestamp"] == DEC1_16Z_START.isoformat()
+    assert data["slots"][0]["gco2_per_kwh"] == 128
+    assert data["slots"][-1]["gco2_per_kwh"] == 121
+    assert data["comparison"]["guaranteed"]["metrics"]["peak_kw"] == 18
+    assert data["recovery"]["status"] == "OPTIMAL"
+    assert max(data["recovery"]["profile_kw"]) <= data["capacity_kw"]
+
+
 def test_minimax_and_missed_start_keep_shared_limit(client):
     average = client.get("/api/v1/coordination/replay?fairness=AVG").json()
     minimax = client.get("/api/v1/coordination/replay?fairness=MAX&disruption=true").json()
     minimax_worst = minimax["comparison"]["coordinated"]["metrics"]["worst_inconvenience"]
     average_worst = average["comparison"]["coordinated"]["metrics"]["worst_inconvenience"]
-    # On symmetric bays AVG is permutation-invariant across optimal slots; MAX
-    # guarantees the theoretical minimax bound without relying on AVG tie-breaking.
     assert minimax_worst <= average_worst
-    assert minimax_worst == 4000.0
+    assert minimax_worst == 5000.0
     recovery = minimax["recovery"]
     assert recovery["version"] == 2
     assert max(recovery["profile_kw"]) <= minimax["capacity_kw"]
@@ -136,7 +181,6 @@ def test_every_bay_can_leave_at_hour_two_with_four_kwh(client):
             assert trajectory[-1] == 8
             increments = [right - left for left, right in zip(trajectory, trajectory[1:])]
             assert all(increment in {0, 4} for increment in increments)
-            # An increment of at most 4 kWh in a 30-min slot guarantees <= 8 kW per bay.
             assert all(2 * increment <= 8 for increment in increments)
 
     asap = plans["asap"]
@@ -168,7 +212,7 @@ def test_every_bay_can_leave_at_hour_two_with_four_kwh(client):
     assert departure["cost_saved_vs_asap_inr"] > 0
 
 
-def test_per_bay_non_overlap_and_eight_kw_guard():
+def test_per_bay_non_overlap_and_eight_kw_guard(client):
     from app.domain.horizon import SchedulingHorizon
 
     signal, _ = feeder_replay.replay_signal()
@@ -192,7 +236,7 @@ def test_per_bay_non_overlap_and_eight_kw_guard():
         )
 
 
-def test_atomic_contiguity_guard_and_guaranteed_missed_start_recovery(client):
+def test_atomic_contiguity_guard_and_guaranteed_missed_start_recovery(client, monkeypatch):
     from app.domain.horizon import SchedulingHorizon
 
     signal, _ = feeder_replay.replay_signal()
@@ -202,14 +246,7 @@ def test_atomic_contiguity_guard_and_guaranteed_missed_start_recovery(client):
     with pytest.raises(RuntimeError, match="contiguity"):
         feeder_replay._assert_atomic_contiguity(standard_merged, {"bay-1": {1: 8000, 3: 8000}})
 
-    # Synthetic starts at slot 1 under guarantee, so missing slot 1 leaves 4 bay-slots for 5 floors:
-    # verify it handles completed jobs cleanly and reports INFEASIBLE without crashing.
-    syn_guar = client.get("/api/v1/coordination/replay?guarantee=true&disruption=true")
-    assert syn_guar.status_code == 200
-    assert syn_guar.json()["recovery"]["status"] == "INFEASIBLE"
-
-    # Historical NESO Dec 1 starts at slot 0, so missed-start recovery succeeds with OPTIMAL.
-    _write_snapshot(feeder_replay.HISTORICAL_CSV, NESO_DEC1_ACTUALS, with_meta=True)
+    # Guaranteed recovery succeeds when floor starts at slot 0 (NESO Dec 1 00Z).
     resp = client.get("/api/v1/coordination/replay?guarantee=true&disruption=true")
     assert resp.status_code == 200
     data = resp.json()
@@ -221,31 +258,53 @@ def test_atomic_contiguity_guard_and_guaranteed_missed_start_recovery(client):
     charged = sum(kw - data["baseline_kw"] for kw in recovery["profile_kw"]) * data["slot_minutes"] / 60
     assert charged == data["required_kwh"]
 
+    # Falling initial curve starts floor at slot 1, so missing slot 1 leaves 4 bay-slots for 5 floors -> INFEASIBLE.
+    falling_rows = [
+        {
+            "from": (DEC1_00Z_START + i * feeder_replay.SLOT).strftime("%Y-%m-%dT%H:%MZ"),
+            "intensity": {"forecast": v, "actual": None},
+        }
+        for i, v in enumerate((250, 210, 180, 150, 130, 110, 100, 105, 115, 135, 160, 190))
+    ]
+    _mock_live(monkeypatch, falling_rows, DEC1_00Z_START)
+    infeasible_resp = client.get("/api/v1/coordination/replay?guarantee=true&disruption=true")
+    assert infeasible_resp.status_code == 200
+    assert infeasible_resp.json()["recovery"]["status"] == "INFEASIBLE"
 
-def test_configured_snapshot_has_explicit_provenance_and_requires_coverage(client):
-    path = feeder_replay.HISTORICAL_CSV
-    header = "timestamp,carbon_intensity_gco2_per_kwh\n"
-    path.write_text(header + "2026-12-01T00:00Z,300\n", encoding="utf-8")
-    assert client.get("/api/v1/coordination/replay").status_code == 503
 
-    # Without sidecar metadata, a local CSV must not be labeled as NESO API data.
-    _write_snapshot(path, feeder_replay.SYNTHETIC_INTENSITY, with_meta=False)
-    response = client.get("/api/v1/coordination/replay")
-    assert response.status_code == 200
-    assert response.json()["carbon"] == {"type": "AVERAGE", "label": "Local CSV snapshot", "url": None}
+def test_network_failure_falls_back_to_verified_cached_snapshot_else_503(client, monkeypatch):
+    # 1. Populate verified live snapshot via successful live call.
+    first = client.get("/api/v1/coordination/replay")
+    assert first.status_code == 200
+    assert first.json()["carbon"]["type"] == "LIVE"
 
-    # With a mismatched sha256 sidecar, provenance falls back to Local CSV snapshot.
-    _write_snapshot(path, NESO_DEC1_ACTUALS, with_meta=True, sha_override="0" * 64)
-    response = client.get("/api/v1/coordination/replay")
-    assert response.status_code == 200
-    assert response.json()["carbon"] == {"type": "AVERAGE", "label": "Local CSV snapshot", "url": None}
+    # 2. Simulate NESO outage: must serve last SHA-256-verified snapshot as CACHED.
+    def fail_fetch(_url: str):
+        raise URLError("network unreachable")
 
-    # With a matching sha256 sidecar, verified NESO provenance is attached.
-    _write_snapshot(path, NESO_DEC1_ACTUALS, with_meta=True)
-    response = client.get("/api/v1/coordination/replay")
-    assert response.status_code == 200
-    assert response.json()["carbon"] == {
-        "type": "AVERAGE",
-        "label": feeder_replay.HISTORICAL_SOURCE,
-        "url": feeder_replay.HISTORICAL_URL,
-    }
+    monkeypatch.setattr(feeder_replay, "_fetch_neso_rows", fail_fetch)
+    feeder_replay.clear_replay_cache()
+    cached_resp = client.get("/api/v1/coordination/replay")
+    assert cached_resp.status_code == 200
+    cached_carbon = cached_resp.json()["carbon"]
+    assert cached_carbon["type"] == "CACHED"
+    assert cached_carbon["label"] == feeder_replay.CACHED_SOURCE
+    assert cached_carbon["fetched_at"] == first.json()["carbon"]["fetched_at"]
+
+    # 3. Tamper with sidecar SHA-256: refuses unverified snapshot and returns HTTP 503.
+    meta_path = feeder_replay.live_meta_path(feeder_replay.LIVE_CSV)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["sha256"] = "0" * 64
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    feeder_replay.clear_replay_cache()
+    tampered_resp = client.get("/api/v1/coordination/replay")
+    assert tampered_resp.status_code == 503
+    assert tampered_resp.json()["code"] == "provider_unavailable"
+
+    # 4. Remove CSV entirely while offline: must return HTTP 503, never synthetic.
+    feeder_replay.LIVE_CSV.unlink()
+    meta_path.unlink()
+    feeder_replay.clear_replay_cache()
+    offline_resp = client.get("/api/v1/coordination/replay")
+    assert offline_resp.status_code == 503
+    assert offline_resp.json()["code"] == "provider_unavailable"

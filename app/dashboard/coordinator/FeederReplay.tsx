@@ -17,6 +17,12 @@ function clock(value: string | null) {
   return value ? new Date(value).toISOString().slice(11, 16) : "—";
 }
 
+function utcStamp(value: string | null) {
+  if (!value) return "—";
+  const iso = new Date(value).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
 function clockIst(value: string | null) {
   if (!value) return "—";
   const istMs = new Date(value).getTime() + 330 * 60_000;
@@ -163,10 +169,14 @@ function DepartureComparison({ departure, slotMinutes, slotCount, targetKwh }: {
       </div>
       <p className={styles.guaranteeCost}>
         {readinessCost !== null && <>
-          Carbon cost of readiness: <strong>+{fixed(readinessCost, 3)} kg CO₂</strong> ({Math.round(readinessCost * 1000)} gCO₂) vs. pure carbon-aware scheduling
+          Carbon cost of readiness: <strong>{readinessCost >= 0 ? `+${fixed(readinessCost, 3)}` : fixed(readinessCost, 3)} kg CO₂</strong> ({Math.round(readinessCost * 1000)} gCO₂) vs. pure carbon-aware scheduling
         </>}
         {co2Saved !== null && costSaved !== null && <>
-          {" · "}Saves <strong>{fixed(co2Saved, 3)} kg CO₂</strong> and <strong>{inr(costSaved)}</strong> vs. centralized ASAP
+          {" · "}
+          {co2Saved >= 0 ? <>Saves <strong>{fixed(co2Saved, 3)} kg CO₂</strong></> : <>Adds <strong>{fixed(Math.abs(co2Saved), 3)} kg CO₂</strong></>}
+          {" and "}
+          {costSaved >= 0 ? <>saves <strong>{inr(costSaved)}</strong></> : <>adds <strong>{inr(Math.abs(costSaved))}</strong></>}
+          {" vs. centralized ASAP"}
         </>}
         .
       </p>
@@ -269,8 +279,9 @@ function ComparisonMatrix({ replay }: { replay: Replay }) {
         </table>
       </div>
       <p className={styles.provenanceNote}>
-        Carbon source: <strong>{replay.carbon.label}</strong>
-        {replay.carbon.url ? <> (<a href={replay.carbon.url}>dataset</a>)</> : null}
+        Carbon source: <strong>{replay.carbon.type === "LIVE" ? "Live" : "Cached real snapshot"}</strong> — {replay.carbon.label}
+        {replay.carbon.fetched_at ? ` · captured ${utcStamp(replay.carbon.fetched_at)}` : ""}
+        {replay.carbon.url ? <> (<a href={replay.carbon.url}>NESO feed</a>)</> : null}
         {" · "}
         Tariff reference: <strong>{replay.tariff.label}</strong> ({clockIst(slots[0]?.timestamp)}–{clockIst(replay.deadline)} IST: Night {inr(replay.tariff.bands.night.rate_inr_per_kwh)}/kWh, Peak {inr(replay.tariff.bands.peak.rate_inr_per_kwh)}/kWh, Solar {inr(replay.tariff.bands.solar.rate_inr_per_kwh)}/kWh).
       </p>
@@ -335,7 +346,11 @@ function FeederChart({ replay, activeCoordinated, activeLabel }: {
         </div>
         <div className={styles.plotLabels}>
           <span>Grid intensity in gCO₂/kWh</span>
-          <span>{replay.carbon.url ? <><a href={replay.carbon.url}>{replay.carbon.label}</a> <time dateTime={slots[0].timestamp.slice(0, 10)}>{slots[0].timestamp.slice(0, 10)}</time></> : replay.carbon.label}</span>
+          <span>
+            {replay.carbon.type === "LIVE" ? "Live" : "Cached real snapshot"} ·{" "}
+            {replay.carbon.url ? <a href={replay.carbon.url}>{replay.carbon.label}</a> : replay.carbon.label}
+            {replay.carbon.fetched_at ? ` · ${utcStamp(replay.carbon.fetched_at)}` : ""}
+          </span>
         </div>
       </div>
       <div className={styles.tariff}>
@@ -470,9 +485,16 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
         <header className={styles.hero}>
           <div>
             <h1>Shared feeder coordinator</h1>
-            <p>Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery.</p>
+            <p>Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery on live grid data.</p>
           </div>
-          <div className={styles.context}><strong>Charging replay</strong><span>Simulated loads · Real grid &amp; ToD signals</span></div>
+          <div className={styles.context}>
+            <strong>{replay ? (replay.carbon.type === "LIVE" ? "Live NESO grid feed" : "Cached real snapshot") : "Live NESO grid feed"}</strong>
+            <span>
+              {replay
+                ? `${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC (${clockIst(replay.carbon.window_start)}–${clockIst(replay.carbon.window_end)} IST)`
+                : "Next 6 h (12 × 30-min slots) · MPERC ToD"}
+            </span>
+          </div>
         </header>
 
         <div className={styles.controls}>
@@ -493,8 +515,14 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
           </fieldset>
         </div>
         <div aria-busy={loading}>
-          {loading && <p role="status" className={styles.status}>Running the feeder comparison…</p>}
-          {error && <p role="alert" className={styles.status}>{error} <button type="button" onClick={() => setRequest((n) => n + 1)}>Retry comparison</button></p>}
+          {loading && <p role="status" className={styles.status}>Fetching live grid data and running the feeder comparison…</p>}
+          {error && (
+            <section className={styles.diagnostic} role="alert" aria-labelledby="feeder-error-title">
+              <h2 id="feeder-error-title">Live grid data unavailable</h2>
+              <p>{error} Heliotrope does not fabricate synthetic carbon intensity when both the live NESO feed and a verified real snapshot are unavailable.</p>
+              <p><button type="button" onClick={() => setRequest((n) => n + 1)}>Retry live fetch</button></p>
+            </section>
+          )}
           {!loading && replay && activeCoordinated && independent && asap && !error && <>
             <div className={styles.readout}>
               <div><span>Independent peak</span><strong>{fixed(independent.metrics.peak_kw, 0)} kW</strong><small className={styles.limit}>{independent.metrics.capacity_violations * replay.slot_minutes} minutes over limit</small></div>
@@ -505,12 +533,18 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
                 <small>{activeDepPlan?.stranded_bays_at_checkpoint != null ? `${activeDepPlan.stranded_bays_at_checkpoint} stranded at Hour 2` : "All bays due at Hour 2"}</small>
               </div>
               <div>
-                <span>{deltaCo2 !== null && deltaCo2 < 0 ? "Extra CO₂ vs. ASAP" : "Savings vs. ASAP"}</span>
-                <strong>{deltaCo2 === null ? "—" : `${fixed(Math.abs(deltaCo2), 3)} kg · ${inr(deltaInr)}`}</strong>
+                <span>{deltaCo2 !== null && deltaCo2 < 0 ? "Delta vs. ASAP" : "Savings vs. ASAP"}</span>
+                <strong>
+                  {deltaCo2 === null
+                    ? "—"
+                    : `${deltaCo2 >= 0 ? "" : "+"}${fixed(Math.abs(deltaCo2), 3)} kg · ${deltaInr !== null ? (deltaInr >= 0 ? inr(deltaInr) : `+${inr(Math.abs(deltaInr))}`) : "—"}`}
+                </strong>
                 <small>
                   {usingGuarantee && readinessCost !== null
-                    ? `Readiness cost: +${fixed(readinessCost, 3)} kg CO₂ vs. pure carbon`
-                    : replay.carbon.type === "SYNTHETIC" ? "Simulated intensity · MPERC ToD" : "NESO actuals · MPERC ToD"}
+                    ? `Readiness cost: ${readinessCost >= 0 ? "+" : ""}${fixed(readinessCost, 3)} kg CO₂ vs. pure carbon`
+                    : replay.carbon.type === "LIVE"
+                      ? `Live NESO · ${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC`
+                      : `Cached real snapshot · ${utcStamp(replay.carbon.fetched_at)}`}
                 </small>
               </div>
             </div>

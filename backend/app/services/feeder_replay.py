@@ -1,13 +1,17 @@
-"""Bounded feeder scenarios and a stateless replay of a missed charger start."""
+"""Bounded feeder scenarios using live NESO grid data and receding-horizon recovery."""
 
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
+import threading
+import time
 from typing import Literal
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
-from ..domain.carbon import CarbonPoint, CarbonSignal
+from ..domain.carbon import CarbonPoint, CarbonSignal, Quality, SignalType
 from ..domain.coordination import (
     CoordinationMode, CoordinationRequest, CoordinationWeights, FairnessMode, Participant, SharedResource,
 )
@@ -15,6 +19,7 @@ from ..domain.execution import JobStatus
 from ..domain.horizon import SchedulingHorizon
 from ..domain.loads import LoadSpec, LoadType
 from ..domain.scheduling import ScheduleStatus, SchedulerConfig, SchedulerInput, SchedulerResult
+from .carbon_provider import ProviderNotAvailable
 from .coordinator import MultiUserCoordinator
 from .feeder_readiness import (
     CHECKPOINT_MINUTES,
@@ -22,7 +27,7 @@ from .feeder_readiness import (
     charging_cost_inr,
     compare_early_departure,
 )
-from .providers.csv_provider import CSVConfig, CSVProvider
+from .providers.csv_provider import CSVConfig, CSVProvider, ProviderDataInvalid
 from .receding import RecedingHorizon, RemainingInfeasible, freeze_commitment
 from .schedulers.asap import ASAPScheduler
 
@@ -32,12 +37,11 @@ CAPACITY_KW = 20
 BASELINE_KW = 2
 SLOT = timedelta(minutes=30)
 SLOT_COUNT = 12
-HISTORICAL_START = datetime(2026, 12, 1, tzinfo=timezone.utc)
-HISTORICAL_SOURCE = "NESO Carbon Intensity API, Great Britain"
-HISTORICAL_URL = "https://api.carbonintensity.org.uk/intensity/date/2026-12-01"
-HISTORICAL_CSV = Path(__file__).resolve().parents[2] / "data" / "feeder-grid.csv"
-LOCAL_CSV_SOURCE = "Local CSV snapshot"
-SYNTHETIC_INTENSITY = (385, 360, 330, 280, 215, 150, 125, 135, 150, 195, 255, 310)
+NESO_API_BASE = "https://api.carbonintensity.org.uk/intensity"
+LIVE_SOURCE = "NESO Carbon Intensity API, Great Britain (Live)"
+CACHED_SOURCE = "NESO Carbon Intensity API (Cached real snapshot)"
+LIVE_CSV = Path(__file__).resolve().parents[2] / "data" / "feeder-grid-live.csv"
+LIVE_CACHE_TTL_SECONDS = 600
 FEASIBLE = (ScheduleStatus.OPTIMAL, ScheduleStatus.FEASIBLE)
 COORDINATOR = MultiUserCoordinator()
 
@@ -47,31 +51,128 @@ MPERC_BASE_RATE_INR_PER_KWH = 7.0
 MPERC_SOLAR_RATE_INR_PER_KWH = round(MPERC_BASE_RATE_INR_PER_KWH * 0.8, 2)
 MPERC_PEAK_RATE_INR_PER_KWH = round(MPERC_BASE_RATE_INR_PER_KWH * 1.2, 2)
 
+_live_cache_lock = threading.Lock()
+_live_cache: tuple[datetime, float, CarbonSignal, dict] | None = None
 
-def historical_meta_path(csv_path: Path) -> Path:
+
+def live_meta_path(csv_path: Path) -> Path:
     return csv_path.with_suffix(".meta.json")
 
 
-def _verified_csv_provenance(csv_path: Path) -> tuple[str, str | None]:
-    meta_path = historical_meta_path(csv_path)
-    if not meta_path.is_file():
-        return LOCAL_CSV_SOURCE, None
+def _current_slot_start(now: datetime | None = None) -> datetime:
+    utc_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    minute = 0 if utc_now.minute < 30 else 30
+    return utc_now.replace(minute=minute, second=0, microsecond=0)
+
+
+def live_neso_url(start: datetime) -> str:
+    return f"{NESO_API_BASE}/{start.strftime('%Y-%m-%dT%H:%MZ')}/fw24h"
+
+
+def _fetch_neso_rows(url: str) -> list[dict]:
+    request = Request(url, headers={"Accept": "application/json"})
+    with urlopen(request, timeout=10) as response:
+        payload = json.load(response)
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("NESO response missing data list")
+    return rows
+
+
+def _parse_neso_rows(rows: list[dict], start: datetime) -> list[CarbonPoint]:
+    by_slot: dict[datetime, tuple[int, bool]] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("from"), str):
+            continue
+        raw_from = row["from"].strip()
+        if raw_from.endswith("Z"):
+            raw_from = raw_from[:-1] + "+00:00"
+        slot_ts = datetime.fromisoformat(raw_from).astimezone(timezone.utc)
+        intensity = row.get("intensity")
+        if not isinstance(intensity, dict):
+            continue
+        actual = intensity.get("actual")
+        forecast = intensity.get("forecast")
+        if isinstance(actual, (int, float)) and not isinstance(actual, bool) and actual >= 0:
+            by_slot[slot_ts] = (int(round(actual)), False)
+        elif isinstance(forecast, (int, float)) and not isinstance(forecast, bool) and forecast >= 0:
+            by_slot[slot_ts] = (int(round(forecast)), True)
+
+    points: list[CarbonPoint] = []
+    for i in range(SLOT_COUNT):
+        slot_ts = start + i * SLOT
+        entry = by_slot.get(slot_ts)
+        if entry is None:
+            raise ValueError(f"NESO response missing slot {slot_ts.isoformat()}")
+        value, is_forecast = entry
+        points.append(
+            CarbonPoint(
+                time=slot_ts,
+                gco2_per_kwh=value,
+                signal_type=SignalType.AVERAGE,
+                quality=Quality.ESTIMATED if is_forecast else Quality.MEASURED,
+                is_forecast=is_forecast,
+                source=LIVE_SOURCE,
+            )
+        )
+    return points
+
+
+def _persist_live_snapshot(csv_path: Path, points: list[CarbonPoint], meta: dict) -> None:
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    pending = csv_path.with_suffix(".tmp")
+    lines = ["timestamp,carbon_intensity_gco2_per_kwh\n"]
+    lines.extend(f"{p.time.isoformat()},{int(round(p.gco2_per_kwh))}\n" for p in points)
+    pending.write_text("".join(lines), encoding="utf-8")
+    pending.replace(csv_path)
+
+    sha256 = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    meta_path = live_meta_path(csv_path)
+    meta_pending = meta_path.with_suffix(".tmp")
+    meta_pending.write_text(json.dumps({**meta, "sha256": sha256}, indent=2) + "\n", encoding="utf-8")
+    meta_pending.replace(meta_path)
+
+
+def _load_verified_cached_snapshot(csv_path: Path) -> tuple[CarbonSignal, dict] | None:
+    meta_path = live_meta_path(csv_path)
+    if not csv_path.is_file() or not meta_path.is_file():
+        return None
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         actual_sha = hashlib.sha256(csv_path.read_bytes()).hexdigest()
-    except OSError:
-        return LOCAL_CSV_SOURCE, None
-    except json.JSONDecodeError:
-        return LOCAL_CSV_SOURCE, None
-    if (
-        isinstance(meta, dict)
-        and meta.get("sha256") == actual_sha
-        and isinstance(meta.get("source"), str)
-        and meta["source"].strip()
-    ):
-        url = meta.get("url")
-        return meta["source"].strip(), url if isinstance(url, str) and url.strip() else None
-    return LOCAL_CSV_SOURCE, None
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(meta, dict) or meta.get("sha256") != actual_sha:
+        return None
+    raw_start = meta.get("start")
+    fetched_at = meta.get("fetched_at")
+    if not isinstance(raw_start, str) or not isinstance(fetched_at, str) or not fetched_at.strip():
+        return None
+    try:
+        cached_start = datetime.fromisoformat(raw_start.replace("Z", "+00:00")).astimezone(timezone.utc)
+        end = cached_start + SLOT_COUNT * SLOT
+        points, _, _ = CSVProvider(CSVConfig(path=str(csv_path))).get_signal(cached_start, end, 30)
+    except (ValueError, ProviderDataInvalid):
+        return None
+    for p in points:
+        p.source = CACHED_SOURCE
+    url = meta.get("url")
+    provenance = {
+        "type": "CACHED",
+        "label": CACHED_SOURCE,
+        "url": url.strip() if isinstance(url, str) and url.strip() else None,
+        "fetched_at": fetched_at.strip(),
+        "window_start": cached_start.isoformat(),
+        "window_end": end.isoformat(),
+    }
+    return CarbonSignal(start=cached_start, end=end, resolution_minutes=30, points=points, source=CACHED_SOURCE), provenance
+
+
+def clear_replay_cache() -> None:
+    global _live_cache
+    with _live_cache_lock:
+        _live_cache = None
+    _solve_replay.cache_clear()
 
 
 def mperc_tod_rate_and_band(timestamp: datetime) -> tuple[float, Literal["solar", "peak", "night"]]:
@@ -112,20 +213,53 @@ def tariff_metadata() -> dict:
 
 
 def replay_signal() -> tuple[CarbonSignal, dict]:
-    start = HISTORICAL_START
+    global _live_cache
+    start = _current_slot_start()
     end = start + SLOT_COUNT * SLOT
-    if HISTORICAL_CSV.is_file():
-        points, _, _ = CSVProvider(CSVConfig(path=str(HISTORICAL_CSV))).get_signal(start, end, 30)
-        source, url = _verified_csv_provenance(HISTORICAL_CSV)
-        return CarbonSignal(start=start, end=end, resolution_minutes=30, points=points, source=source), {
-            "type": "AVERAGE", "label": source, "url": url,
+    now_mono = time.monotonic()
+    with _live_cache_lock:
+        if _live_cache is not None:
+            cached_start, cached_at_mono, cached_signal, cached_prov = _live_cache
+            if cached_start == start and (now_mono - cached_at_mono) < LIVE_CACHE_TTL_SECONDS:
+                return cached_signal, cached_prov
+
+    url = live_neso_url(start)
+    try:
+        rows = _fetch_neso_rows(url)
+        points = _parse_neso_rows(rows, start)
+        fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        signal = CarbonSignal(start=start, end=end, resolution_minutes=30, points=points, source=LIVE_SOURCE)
+        provenance = {
+            "type": "LIVE",
+            "label": LIVE_SOURCE,
+            "url": url,
+            "fetched_at": fetched_at,
+            "window_start": start.isoformat(),
+            "window_end": end.isoformat(),
         }
-    source = "Synthetic grid profile"
-    points = [CarbonPoint(time=start + i * SLOT, gco2_per_kwh=value, source=source)
-              for i, value in enumerate(SYNTHETIC_INTENSITY)]
-    return CarbonSignal(start=start, end=end, resolution_minutes=30, points=points, source=source), {
-        "type": "SYNTHETIC", "label": source, "url": None,
-    }
+        try:
+            _persist_live_snapshot(
+                LIVE_CSV,
+                points,
+                {
+                    "source": LIVE_SOURCE,
+                    "url": url,
+                    "start": start.isoformat(),
+                    "fetched_at": fetched_at,
+                },
+            )
+        except OSError:
+            pass
+        with _live_cache_lock:
+            _live_cache = (start, time.monotonic(), signal, provenance)
+        return signal, provenance
+    except (OSError, URLError, TimeoutError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        cached = _load_verified_cached_snapshot(LIVE_CSV)
+        if cached is not None:
+            return cached
+        raise ProviderNotAvailable(
+            f"Live NESO carbon intensity could not be fetched and no verified real snapshot is available ({exc})."
+        ) from exc
 
 
 def replay_request(
@@ -251,15 +385,29 @@ def _recover(request: CoordinationRequest, merged: SchedulerInput, solved: Sched
 
 
 @lru_cache(maxsize=16)
-def _run_replay(
+def _solve_replay(
     scenario: ReplayCase,
     fairness: FairnessMode,
     guarantee: bool,
-    snapshot_version: tuple[int | None, int | None],
+    points_key: tuple[tuple[str, int, bool], ...],
+    provenance_items: tuple[tuple[str, str | None], ...],
 ) -> tuple[dict, CoordinationRequest, SchedulerInput, SchedulerResult | None]:
-    # The snapshot's modification times key the cache so installing a local
-    # historical series or sidecar does not require restarting the backend.
-    signal, provenance = replay_signal()
+    provenance = dict(provenance_items)
+    source = provenance["label"] or LIVE_SOURCE
+    points = [
+        CarbonPoint(
+            time=datetime.fromisoformat(ts),
+            gco2_per_kwh=val,
+            signal_type=SignalType.AVERAGE,
+            quality=Quality.ESTIMATED if is_fc else Quality.MEASURED,
+            is_forecast=is_fc,
+            source=source,
+        )
+        for ts, val, is_fc in points_key
+    ]
+    start = points[0].time
+    end = start + SLOT_COUNT * SLOT
+    signal = CarbonSignal(start=start, end=end, resolution_minutes=30, points=points, source=source)
     request = replay_request(signal, scenario, fairness, guarantee=False)
     horizon = SchedulingHorizon.create(signal.start, signal.end, signal.resolution_minutes)
     independent_request = request.model_copy(update={"coordination_mode": CoordinationMode.INDEPENDENT})
@@ -373,16 +521,14 @@ def run_replay(
     disruption: bool = False,
     guarantee: bool = False,
 ) -> dict:
-    try:
-        csv_mtime = HISTORICAL_CSV.stat().st_mtime_ns
-    except FileNotFoundError:
-        csv_mtime = None
-    try:
-        meta_mtime = historical_meta_path(HISTORICAL_CSV).stat().st_mtime_ns
-    except FileNotFoundError:
-        meta_mtime = None
-    payload, request, merged, solved = _run_replay(
-        scenario, fairness, guarantee, (csv_mtime, meta_mtime)
+    signal, provenance = replay_signal()
+    points_key = tuple(
+        (p.time.isoformat(), int(round(p.gco2_per_kwh)), bool(p.is_forecast))
+        for p in signal.points
+    )
+    provenance_items = tuple(sorted(provenance.items()))
+    payload, request, merged, solved = _solve_replay(
+        scenario, fairness, guarantee, points_key, provenance_items
     )
     recovery = _recover(request, merged, solved) if disruption and solved is not None else None
     return {**payload, "recovery": recovery}

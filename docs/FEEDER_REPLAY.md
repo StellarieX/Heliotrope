@@ -1,6 +1,6 @@
 # Shared feeder replay
 
-Open `http://localhost:3000/dashboard/coordinator` after starting the frontend and backend. The built-in synthetic profile runs without Supabase configuration. [Local setup](SETUP.md)
+Open `http://localhost:3000/dashboard/coordinator` after starting the frontend and backend. The coordinator fetches live 30-minute grid intensity from the public NESO Carbon Intensity API and requires no Supabase configuration. [Local setup](SETUP.md)
 
 ## Workload and baselines
 
@@ -34,13 +34,15 @@ Use the **Unplug a bay** controls (`Bay 1`–`Bay 6` buttons and time slider) to
 
 **All bays due in two hours** (`scenario=short-deadline`) requests `48 kWh` inside a 2-hour window with at most `36 kWh` of charging headroom. The solver proves `INFEASIBLE`, then verifies a 1-hour deadline extension (`OPTIMAL` / `FEASIBLE`).
 
-## Historical intensity and ToD tariff provenance
+## Live intensity, offline cache, and ToD tariff provenance
 
-Run `python backend/scripts/fetch_feeder_grid.py` once from the repository root to write the 12 published half-hourly `actual` values for `2026-12-01T00:00Z–06:00Z` to `backend/data/feeder-grid.csv` alongside a SHA-256 metadata sidecar `backend/data/feeder-grid.meta.json`. The replay validates completeness via `CSVProvider` (`missing_data="strict"`, returning HTTP 503 if incomplete or invalid) and only displays `"NESO Carbon Intensity API, Great Britain"` when the sidecar exists and its SHA-256 matches `feeder-grid.csv`; otherwise it labels the file `"Local CSV snapshot"`. Without a CSV file, the replay uses the labeled synthetic profile (`SYNTHETIC_INTENSITY`).
+The coordinator fetches the next 6 hours (12 half-hourly slots starting at the current 30-minute UTC boundary) from `https://api.carbonintensity.org.uk/intensity/{start_iso}/fw24h`, reading `intensity.actual` when available and `intensity.forecast` for upcoming half-hours (`type: "LIVE"`, labeled `"NESO Carbon Intensity API, Great Britain (Live)"`). Responses are cached in memory for 10 minutes and atomically persisted with a SHA-256 sidecar to `backend/data/feeder-grid-live.csv` and `backend/data/feeder-grid-live.meta.json`.
 
-Estimated charging emissions sum each slot’s charging energy (`kWh`) times its grid intensity (`gCO₂/kWh`) divided by `1,000`. Charging-only electricity cost (`₹`) uses the reference `MPERC FY 2026-27 HT` Time-of-Day tariff evaluated in IST (`UTC+5:30`, mapping `00:00–06:00 UTC` to `05:30–11:30 IST`): Night (`22:00–06:00 IST`) at `₹7.00/kWh`, Peak (`06:00–09:00`, `17:00–22:00 IST`) at `₹8.40/kWh` (`+20%`), and Solar (`09:00–17:00 IST`) at `₹5.60/kWh` (`-20%`). The `2 kW` background demand is excluded from both CO₂ and INR totals.
+If the live NESO request fails, the backend falls back only to the last SHA-256-verified snapshot on disk (`type: "CACHED"`, labeled `"NESO Carbon Intensity API (Cached real snapshot)"` with its capture timestamp). If neither the live feed nor a verified cached snapshot is available, it raises `ProviderNotAvailable` and returns HTTP `503` without fabricating synthetic carbon data. Run `python backend/scripts/fetch_feeder_grid.py` to refresh the verified snapshot from the CLI.
 
-Historical average intensity is published by NESO and its partners for Great Britain under CC BY 4.0. [NESO Carbon Intensity API](https://carbonintensity.org.uk/) · [Daily series](https://api.carbonintensity.org.uk/intensity/date/2026-12-01) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+Estimated charging emissions sum each slot’s charging energy (`kWh`) times its grid intensity (`gCO₂/kWh`) divided by `1,000`. Charging-only electricity cost (`₹`) uses the reference `MPERC FY 2026-27 HT` Time-of-Day tariff evaluated in IST (`UTC+5:30`): Night (`22:00–06:00 IST`) at `₹7.00/kWh`, Peak (`06:00–09:00`, `17:00–22:00 IST`) at `₹8.40/kWh` (`+20%`), and Solar (`09:00–17:00 IST`) at `₹5.60/kWh` (`-20%`). The `2 kW` background demand is excluded from both CO₂ and INR totals.
+
+Carbon intensity data is published by NESO and its partners for Great Britain under CC BY 4.0. [NESO Carbon Intensity API](https://carbonintensity.org.uk/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 ## Reference run
 

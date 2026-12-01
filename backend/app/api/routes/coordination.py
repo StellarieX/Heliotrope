@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from ...domain.coordination import CoordinationRequest, FairnessMode
+from ...services.carbon_provider import ProviderNotAvailable
 from ...services.carbon_service import CarbonBadRequest, CarbonService, CarbonUnavailable
 from ...services.coordinator import CoordinationError, MultiUserCoordinator
 from ...services.feeder_replay import ReplayCase, run_replay
@@ -29,8 +30,12 @@ def feeder_replay(
 ):
     try:
         return run_replay(scenario, fairness, disruption, guarantee)
-    except ProviderDataInvalid:
-        return _err("Historical grid snapshot is invalid or incomplete", "provider_unavailable", 503)
+    except (ProviderNotAvailable, ProviderDataInvalid) as exc:
+        return _err(
+            str(exc) or "Live grid carbon intensity is unavailable",
+            "provider_unavailable",
+            503,
+        )
 
 
 def _err(detail: str, code: str, status: int) -> JSONResponse:

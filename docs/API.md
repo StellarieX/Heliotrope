@@ -44,7 +44,7 @@ Errors use `{detail, code, message}`. Request-model validation returns 422 `inva
 | Field | Contents |
 | --- | --- |
 | `capacity_kw`, `baseline_kw`, `slot_minutes`, `required_kwh`, `deadline`, `active_plan` | Feeder limit, background demand, slot length, required charging energy, UTC deadline, and `"coordinated"` or `"guaranteed"` |
-| `carbon`, `tariff`, `slots` | Carbon source (`{type, label, url}`), separate MPERC ToD tariff reference (`{label, currency, symbol, timezone, base_rate_inr_per_kwh, bands}`), and per-slot `{timestamp, gco2_per_kwh, tariff_inr_per_kwh, tariff_band}` |
+| `carbon`, `tariff`, `slots` | Carbon provenance (`{type: "LIVE"\|"CACHED", label, url, fetched_at, window_start, window_end}`), separate MPERC ToD tariff reference (`{label, currency, symbol, timezone, base_rate_inr_per_kwh, bands}`), and per-slot `{timestamp, gco2_per_kwh, tariff_inr_per_kwh, tariff_band}` |
 | `comparison` | `independent`, `coordinated`, `guaranteed` (`null` on `short-deadline`), `asap` (`{status, profile_kw, co2_kg, cost_inr}`), `costs_inr` (`{independent, asap, coordinated, guaranteed}`), and `solver` metadata |
 | `diagnostic` | `{available_kwh, extension_minutes, retest_status}` after proven short-deadline infeasibility. Otherwise `null`. |
 | `early_departure` | For `shared-feeder`, checkpoint, minimum charge, bay IDs, `plans` (`asap`, `coordinated`, `guaranteed` with cumulative trajectories, `at_checkpoint_kwh_by_bay`, `min_kwh_at_checkpoint`, `stranded_bays_at_checkpoint`, `co2_kg`, `cost_inr`), `pausable_reference_co2_kg`, `guarantee_extra_co2_kg`, `carbon_cost_of_readiness_kg`, `co2_saved_vs_asap_kg`, and `cost_saved_vs_asap_inr`. |
