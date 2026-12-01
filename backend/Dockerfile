@@ -13,6 +13,8 @@ COPY backend/pyproject.toml backend/requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
 
 COPY backend/app ./app
+COPY backend/scripts ./scripts
+RUN PYTHONPATH=/srv python scripts/fetch_feeder_grid.py --source audited
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

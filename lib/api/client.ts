@@ -183,6 +183,7 @@ export async function waitForBackend(opts: {
         signal: AbortSignal.timeout(8_000),
       });
       if (res.ok) return true;
+      if (res.status === 404) return false;
     } catch {
       /* not up yet */
     }
