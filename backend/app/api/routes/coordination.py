@@ -9,13 +9,25 @@ comes from the coordinator's accounting over real optimizer output.
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from ...domain.coordination import CoordinationRequest
+from ...domain.coordination import CoordinationRequest, FairnessMode
 from ...services.carbon_service import CarbonBadRequest, CarbonService, CarbonUnavailable
 from ...services.coordinator import CoordinationError, MultiUserCoordinator
+from ...services.feeder_replay import ReplayCase, run_replay
+from ...services.providers.csv_provider import ProviderDataInvalid
 from ...services.scheduler_normalizer import NormalizationError
 
 router = APIRouter()
 coordinator = MultiUserCoordinator()
+
+
+@router.get("/coordination/replay")
+def feeder_replay(
+    scenario: ReplayCase = "shared-feeder", fairness: FairnessMode = FairnessMode.MAX, disruption: bool = False,
+):
+    try:
+        return run_replay(scenario, fairness, disruption)
+    except ProviderDataInvalid:
+        return _err("Historical grid snapshot is invalid or incomplete", "provider_unavailable", 503)
 
 
 def _err(detail: str, code: str, status: int) -> JSONResponse:

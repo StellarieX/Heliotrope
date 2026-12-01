@@ -31,6 +31,7 @@ from ..domain.coordination import (
     ParticipantJobResult,
     ParticipantMetrics,
 )
+from ..domain.horizon import SchedulingHorizon
 from ..domain.scaling import to_power_w
 from ..domain.scheduling import (
     BaselineProfile,
@@ -63,10 +64,12 @@ class MultiUserCoordinator:
         request: CoordinationRequest,
         signal: CarbonSignal,
         solver_time_limit: float | None = None,
+        *,
+        horizon: SchedulingHorizon | None = None,
     ) -> CoordinationResult:
         started = time.perf_counter()
         self._validate_request(request)
-        merged = self._merged_input(request, signal)
+        merged = self._merged_input(request, signal, horizon)
         by_participant = self._split_inputs(request, merged)
 
         if request.coordination_mode is CoordinationMode.INDEPENDENT:
@@ -85,12 +88,14 @@ class MultiUserCoordinator:
         request: CoordinationRequest,
         signal: CarbonSignal,
         solver_time_limit: float | None = None,
+        *,
+        horizon: SchedulingHorizon | None = None,
     ):
         """Coordinated run returning (result, slot-level SchedulerResult, merged
         input) so execution tracking can follow the exact placement produced."""
         started = time.perf_counter()
         self._validate_request(request)
-        merged = self._merged_input(request, signal)
+        merged = self._merged_input(request, signal, horizon)
         by_participant = self._split_inputs(request, merged)
         result, solved, _placement = self._run_coordinated_detailed(
             request, merged, by_participant, solver_time_limit
@@ -191,12 +196,14 @@ class MultiUserCoordinator:
 
     # --- input construction ---------------------------------------------------
 
-    def _merged_input(self, request: CoordinationRequest, signal: CarbonSignal) -> SchedulerInput:
+    def _merged_input(
+        self, request: CoordinationRequest, signal: CarbonSignal, horizon: SchedulingHorizon | None = None,
+    ) -> SchedulerInput:
         profile = request.shared_resource.capacity_profile_kw
         try:
             scheduler_input, _warnings = self.normalizer.normalize(
                 request.jobs, signal, request.shared_resource.capacity_kw,
-                capacity_profile_kw=profile,
+                capacity_profile_kw=profile, horizon=horizon,
             )
         except Exception as exc:
             raise CoordinationError(str(exc)) from exc

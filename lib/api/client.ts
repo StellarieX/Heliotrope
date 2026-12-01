@@ -6,6 +6,8 @@ import type {
   ClassifyResponse,
   CoordinationResult,
   ExecutionState,
+  FeederReplay,
+  FeederScenario,
   HealthResponse,
   LoadSpec,
   PoolStats,
@@ -140,6 +142,11 @@ async function getJson<T>(path: string): Promise<T> {
 
 export async function getHealth(): Promise<HealthResponse> {
   return getJson<HealthResponse>("/api/v1/health");
+}
+
+export function getFeederReplay(scenario: FeederScenario, fairness: "AVG" | "MAX", disruption: boolean): Promise<FeederReplay> {
+  const query = new URLSearchParams({ scenario, fairness, disruption: String(disruption) });
+  return getJson<FeederReplay>(`/api/v1/coordination/replay?${query}`);
 }
 
 /**

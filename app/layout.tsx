@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 const DESCRIPTION =
-  "Shift deferrable electricity loads into low-carbon windows, always ready on time. Deadlines and physics are hard constraints; carbon is the objective.";
+  "Coordinate flexible electricity loads under a shared feeder limit, accounting for carbon intensity, charging deadlines, and participant delay.";
 
 export const metadata: Metadata = {
   title: "Heliotrope — carbon-aware load scheduling",

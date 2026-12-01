@@ -36,6 +36,8 @@ Error shape: `{detail, code, message}` where code is one of `invalid_scheduler`,
 
 Planning distinguishes a proven infeasible schedule from a solver timeout. A timeout returns 503 `solve_timeout` and preserves the previous plan.
 
+`GET /api/v1/coordination/replay` runs the fixed [shared feeder scenarios](FEEDER_REPLAY.md). Query parameters are `scenario` (`shared-feeder` or `short-deadline`), `fairness` (`AVG` or `MAX`), and `disruption` (boolean). The response includes slot-level intensity, source provenance, the independent and coordinated results, the centralized ASAP baseline, and either a deadline retest or a missed-start recovery when applicable. The endpoint is stateless and accepts no account schedule IDs or user-supplied loads.
+
 ## Examples
 
 Health:
