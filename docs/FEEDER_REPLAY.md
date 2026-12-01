@@ -14,6 +14,12 @@ Six 8 kW chargers each need a contiguous hour to deliver 8 kWh. The feeder limit
 
 Delay is the positive difference from each bay’s centralized ASAP start. The average-delay objective weights each bay equally. The worst-case objective penalizes the largest mean delay across bays. Both objectives also include carbon, and different optimal schedules can tie on a given objective.
 
+## Early departure
+
+Pick a bay and unplug time to compare how much charge the car would have under centralized ASAP, the carbon-and-delay plan, and the early-charge guarantee. Each bay in the guarantee plan gets at least 4 kWh by hour two and exactly 8 kWh by hour six. That plan can pause between half-hour blocks at 8 kW. The comparison reads each original plan at the selected time. Full-plan emissions refer to the six-hour schedules.
+
+With the historical snapshot, the guarantee delivered 4 kWh to every bay by hour two. At the same point, the worst-case-delay plan had delivered zero charge to all six bays, and ASAP had fully charged four. The guarantee cost 0.176 kg of estimated CO₂ compared with the optimal pausable schedule without the checkpoint. Both pausable solves used the same capacity and final energy targets.
+
 ## Recovery and infeasibility
 
 **Simulate missed start** advances the replay clock 30 minutes from the first planned start and treats one of the first charges as missed. The receding-horizon planner accounts for simulated charging already delivered and replans the remaining work. The missed charge can move. The replay accepts a revised plan only if it preserves committed allocations, the feeder limit, required energy, and deadlines. Reloading reconstructs the replay from the URL parameters. Account schedules use separate authenticated execution endpoints and PostgreSQL storage.

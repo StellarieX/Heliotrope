@@ -2,7 +2,7 @@
 
 Heliotrope schedules flexible electrical loads under a shared feeder limit. When chargers independently pick the same low-carbon hours, their combined demand can exceed that limit. The feeder coordinator compares independent scheduling, centralized earliest-feasible scheduling (ASAP), and joint scheduling with OR-Tools CP-SAT.
 
-Use the coordinator to compare average- and worst-case-delay objectives, replay a missed charger start, or test a deadline that the feeder cannot meet. The household dashboard lets signed-in users save appliance loads and track schedule execution. [Architecture](docs/ARCHITECTURE.md)
+Use the coordinator to compare fairness objectives, replay a missed start, and see how much charge a driver would have if they unplugged early. The household dashboard lets signed-in users save appliance loads and track schedule execution. [Architecture](docs/ARCHITECTURE.md)
 
 ## Reference run
 
@@ -15,6 +15,8 @@ Six simulated 8 kW chargers each need 8 kWh. They share a 20 kW feeder with 2 kW
 | Coordinated CP-SAT, worst-case delay | 18 kW | 0 min | 3.136 kg |
 
 In this run, switching from average delay to worst-case delay reduced the longest bay delay from 210 to 150 minutes. The missed-start replay preserved a committed charge and rescheduled all 48 kWh by the deadline. [Workload, data source, and reproduction](docs/FEEDER_REPLAY.md)
+
+The early-charge guarantee gave every bay 4 kWh by hour two, then finished all six charges by hour six. The guarantee cost 0.176 kg of estimated CO₂ compared with the same pausable chargers without the early minimum. [Early-departure comparison](docs/FEEDER_REPLAY.md#early-departure)
 
 ## Run locally
 

@@ -47,6 +47,7 @@ Errors use `{detail, code, message}`. Request-model validation returns 422 `inva
 | `carbon`, `slots` | Carbon source type, label and optional URL, followed by `{timestamp, gco2_per_kwh}` readings |
 | `comparison` | `independent` and `coordinated` results, an `asap` baseline with `{status, profile_kw, co2_kg}`, and `solver` metadata for a coordinated solution when available |
 | `diagnostic` | `{available_kwh, extension_minutes, retest_status}` after proven short-deadline infeasibility. Otherwise `null`. |
+| `early_departure` | For `shared-feeder`, the checkpoint, minimum charge, bay IDs, and each plan's cumulative kWh at slot boundaries, demand profile, status, and estimated CO₂. The first energy value represents the start of the replay. `guarantee_extra_co2_kg` compares the two pausable schedules and is available when both solves are optimal. |
 | `recovery` | `null` if skipped or unavailable. An attempted recovery includes a status and missed-start details. An accepted recovery adds `version`, `profile_kw`, `committed_jobs`, and `changes`. A rejected candidate includes `reason`. |
 
 ## Examples

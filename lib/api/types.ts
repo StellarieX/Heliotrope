@@ -342,6 +342,21 @@ interface ReplayEvent {
   status: string;
 }
 
+export interface EarlyDeparture {
+  checkpoint_minutes: number;
+  minimum_kwh: number;
+  bays: string[];
+  plans: Array<{
+    id: "asap" | "coordinated" | "guaranteed";
+    status: string;
+    co2_kg: number | null;
+    charged_kwh_by_bay: Record<string, number[]>;
+    profile_kw: number[];
+  }>;
+  pausable_reference_co2_kg: number | null;
+  guarantee_extra_co2_kg: number | null;
+}
+
 export interface FeederReplay {
   capacity_kw: number;
   baseline_kw: number;
@@ -357,6 +372,7 @@ export interface FeederReplay {
     solver: { solve_time_ms: number | null; relative_gap: number | null } | null;
   };
   diagnostic: { available_kwh: number; extension_minutes: number; retest_status: string } | null;
+  early_departure: EarlyDeparture | null;
   recovery: (ReplayEvent & (
     | { version: number; committed_jobs: string[]; profile_kw: number[]; changes: ScheduleHistory["versions"][number]["changed_jobs"] }
     | { reason: string }

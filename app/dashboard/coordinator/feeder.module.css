@@ -100,6 +100,19 @@
 .event ul { margin-top: .55rem; list-style: disc inside; }
 .event li + li { margin-top: .2rem; }
 .diagnostic { border-left: 3px solid var(--red); background: #fff5f3; padding: .8rem 1rem; }
+.departure { border-top: 1px solid var(--rule); background: #f8fbff; padding: 1rem; }
+.departure p { color: var(--muted); margin: .35rem 0; }
+.departureControls { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem 1.2rem; }
+.departureControls label { font-size: .82rem; }
+.departureControls select { display: block; margin-top: .2rem; }
+.unplug { min-width: 10rem; }
+.unplug input { display: block; width: 100%; height: 2rem; accent-color: var(--teal); }
+.unplug input:focus-visible { outline: 3px solid #349ae0; outline-offset: 3px; }
+.departure table { margin: .75rem 0; }
+.chargeTrack { width: min(8rem, 100%); height: .32rem; margin: .2rem 0; background: #e1e8f1; }
+.chargeTrack span { display: block; height: 100%; }
+.chargeTrack .asap { background: var(--slate); border: 0; }
+.departure .guaranteeCost { font-size: .85rem; }
 
 @media (max-width: 650px) {
   .hero { align-items: start; flex-direction: column; }

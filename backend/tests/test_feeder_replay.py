@@ -57,8 +57,42 @@ def test_infeasible_deadline_has_a_verified_retest(client):
     assert not data["comparison"]["coordinated"]["aggregate_profile"]
     assert data["comparison"]["solver"] is None
     assert data["recovery"] is None
+    assert data["early_departure"] is None
     assert data["diagnostic"]["available_kwh"] < data["required_kwh"]
     assert data["diagnostic"]["retest_status"] in {"FEASIBLE", "OPTIMAL"}
+
+
+def test_every_bay_can_leave_at_hour_two_with_four_kwh(client):
+    response = client.get("/api/v1/coordination/replay")
+    assert response.status_code == 200
+    replay = response.json()
+    departure = replay["early_departure"]
+    checkpoint = departure["checkpoint_minutes"] // replay["slot_minutes"]
+    assert checkpoint == 4
+    assert departure["minimum_kwh"] == 4
+    assert len(departure["bays"]) == 6
+
+    plans = {plan["id"]: plan for plan in departure["plans"]}
+    for plan in plans.values():
+        assert set(plan["charged_kwh_by_bay"]) == set(departure["bays"])
+        for trajectory in plan["charged_kwh_by_bay"].values():
+            assert len(trajectory) == len(replay["slots"]) + 1
+            assert trajectory[0] == 0
+            assert trajectory[-1] == 8
+            increments = [right - left for left, right in zip(trajectory, trajectory[1:])]
+            assert all(increment in {0, 4} for increment in increments)
+
+    guarantee = plans["guaranteed"]
+    assert guarantee["status"] == "OPTIMAL"
+    trajectories = list(guarantee["charged_kwh_by_bay"].values())
+    assert min(trajectory[checkpoint] for trajectory in trajectories) == 4
+    for slot, demand in enumerate(guarantee["profile_kw"]):
+        charging_kw = 2 * sum(trajectory[slot + 1] - trajectory[slot] for trajectory in trajectories)
+        assert demand == replay["baseline_kw"] + charging_kw <= replay["capacity_kw"]
+    assert departure["guarantee_extra_co2_kg"] == pytest.approx(
+        guarantee["co2_kg"] - departure["pausable_reference_co2_kg"]
+    )
+    assert departure["guarantee_extra_co2_kg"] > 0
 
 
 def test_configured_snapshot_has_explicit_provenance_and_requires_coverage(client):

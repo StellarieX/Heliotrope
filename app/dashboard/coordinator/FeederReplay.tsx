@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getFeederReplay } from "@/lib/api/client";
-import type { FeederReplay as Replay, FeederScenario } from "@/lib/api/types";
+import type { EarlyDeparture, FeederReplay as Replay, FeederScenario } from "@/lib/api/types";
 import styles from "./feeder.module.css";
 
 type Fairness = "AVG" | "MAX";
@@ -18,6 +18,76 @@ function bay(id: string) {
 
 function fixed(value: number | null, places = 1) {
   return value === null ? "—" : value.toFixed(places);
+}
+
+const departurePlans = {
+  asap: { label: "Centralized ASAP", color: styles.asap },
+  coordinated: { label: "Carbon + delay", color: styles.coordinated },
+  guaranteed: { label: "Early-charge guarantee", color: styles.revised },
+};
+
+function elapsed(minutes: number) {
+  if (minutes < 60) return `${minutes} min`;
+  const remainder = minutes % 60;
+  return `${Math.floor(minutes / 60)} h${remainder ? ` ${remainder} min` : ""}`;
+}
+
+function DepartureComparison({ departure, slotMinutes, slotCount, targetKwh }: {
+  departure: EarlyDeparture; slotMinutes: number; slotCount: number; targetKwh: number;
+}) {
+  const [selectedBay, setBay] = useState(departure.bays[0]);
+  const [leaveSlot, setLeaveSlot] = useState(departure.checkpoint_minutes / slotMinutes);
+  const leaveTime = elapsed(leaveSlot * slotMinutes);
+  const checkpoint = elapsed(departure.checkpoint_minutes);
+  const extra = departure.guarantee_extra_co2_kg;
+
+  return (
+    <section className={styles.departure} aria-labelledby="departure-title">
+      <div className={styles.plotHeader}>
+        <div>
+          <h2 id="departure-title">What if you unplug early?</h2>
+          <p>Each bay needs {departure.minimum_kwh} kWh by {checkpoint} to meet the early-charge guarantee.</p>
+        </div>
+        <div className={styles.departureControls}>
+          <label>Charging bay
+            <select value={selectedBay} onChange={(event) => setBay(event.target.value)}>
+              {departure.bays.map((id) => <option key={id} value={id}>{bay(id)}</option>)}
+            </select>
+          </label>
+          <label className={styles.unplug}>Unplug after <strong>{leaveTime}</strong>
+            <input type="range" min={0} max={slotCount} step={1} value={leaveSlot} aria-valuetext={leaveTime}
+              onChange={(event) => setLeaveSlot(event.target.valueAsNumber)} />
+          </label>
+        </div>
+      </div>
+      <table aria-label={`Charging comparison for ${bay(selectedBay)} after ${leaveTime}`}>
+        <thead><tr><th scope="col">Schedule</th><th scope="col">Charge at unplug</th><th scope="col">Est. plan CO₂</th></tr></thead>
+        <tbody>
+          {departure.plans.map((plan) => {
+            const { label, color } = departurePlans[plan.id];
+            const charge = plan.charged_kwh_by_bay[selectedBay]?.[leaveSlot];
+            return (
+              <tr key={plan.id}>
+                <th scope="row">{label}</th>
+                <td>
+                  {charge === undefined ? "Unavailable" : <>
+                    <strong>{charge} kWh</strong>
+                    <div className={styles.chargeTrack} aria-hidden="true">
+                      <span className={color} style={{ width: `${100 * charge / targetKwh}%` }} />
+                    </div>
+                  </>}
+                </td>
+                <td>{plan.co2_kg === null ? "—" : `${fixed(plan.co2_kg, 3)} kg`}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {extra !== null && <p className={styles.guaranteeCost}>
+        Guarantee cost <strong>{fixed(extra, 3)} kg CO₂</strong> compared with the same pausable chargers without the minimum.
+      </p>}
+    </section>
+  );
 }
 
 function FeederChart({ replay }: { replay: Replay }) {
@@ -165,6 +235,12 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
               {replay.diagnostic ? <p>The bays need <strong>{replay.required_kwh} kWh</strong> by {clock(replay.deadline)} UTC. The feeder can supply at most <strong>{replay.diagnostic.available_kwh} kWh</strong> to the bays in that window. A {replay.diagnostic.extension_minutes}-minute extension returned <strong>{replay.diagnostic.retest_status.toLowerCase()}</strong>.</p> : <p>{coordinated.reason}</p>}
             </section>}
 
+            {replay.early_departure && <DepartureComparison
+              departure={replay.early_departure}
+              slotMinutes={replay.slot_minutes}
+              slotCount={replay.slots.length}
+              targetKwh={replay.required_kwh / replay.early_departure.bays.length}
+            />}
             <FeederChart replay={replay} />
             <div className={styles.lower}>
               <section className={styles.dispatch} aria-labelledby="feeder-plan-title">

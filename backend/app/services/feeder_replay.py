@@ -14,6 +14,7 @@ from ..domain.horizon import SchedulingHorizon
 from ..domain.loads import LoadSpec, LoadType
 from ..domain.scheduling import ScheduleStatus, SchedulerConfig, SchedulerInput, SchedulerResult
 from .coordinator import MultiUserCoordinator
+from .feeder_readiness import compare_early_departure
 from .providers.csv_provider import CSVConfig, CSVProvider
 from .receding import RecedingHorizon, RemainingInfeasible, freeze_commitment
 from .schedulers.asap import ASAPScheduler
@@ -163,6 +164,7 @@ def _run_replay(
         "carbon": provenance,
         "slots": [{"timestamp": p.time, "gco2_per_kwh": p.gco2_per_kwh} for p in signal.points],
         "comparison": comparison, "diagnostic": diagnostic,
+        "early_departure": compare_early_departure(merged, asap, solved) if scenario == "shared-feeder" else None,
     }
     return payload, request, merged, solved
 
