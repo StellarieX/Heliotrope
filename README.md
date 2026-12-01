@@ -1,23 +1,23 @@
 # Heliotrope
 
-Heliotrope coordinates flexible electrical loads around feeder capacity and carbon intensity. The [shared feeder coordinator](docs/FEEDER_REPLAY.md) compares six charging bays operating independently, following an earliest-feasible schedule, and sharing a jointly optimized plan. It also replays recovery from a missed charger start.
+Heliotrope coordinates flexible electrical loads around feeder capacity and grid carbon intensity. The shared feeder coordinator compares six charging bays under independent carbon-greedy scheduling, centralized ASAP, and coordinated CP-SAT. It shows where independent schedules overload the feeder and how a coordinated plan can recover from a missed start. [Shared feeder replay](docs/FEEDER_REPLAY.md)
 
-Describe an appliance in plain language, fill in the energy, duration or temperature details the planner needs, and choose a ready-by time. Heliotrope can compare ASAP, greedy and OR-Tools CP-SAT plans. Deadlines, energy delivery, thermal comfort and capacity are hard constraints. Carbon is the scheduling objective. The default hosted carbon source is a weather-derived estimate.
+The household dashboard schedules saved appliances from energy, runtime or temperature requirements and ready-by times. It compares ASAP, greedy, and CP-SAT plans. Deadlines, energy delivery, thermal comfort, and capacity are hard constraints. The household provider configured in the deployment blueprint uses weather to estimate grid carbon intensity.
 
-Supabase Auth handles Google sign-in. Postgres stores private profiles, loads, preferences and account-owned execution history. Active schedules follow the account across devices. Public profiles expose the chosen username, display name and photo.
+The feeder coordinator is a stateless replay of simulated loads and events. The authenticated household dashboard uses Supabase Auth for Google sign-in and PostgreSQL for private profiles, loads, preferences, and account-owned execution history. Public profiles expose the chosen username, display name, and photo.
 
 ## Local setup
 
-Use Node 24, Python 3.11, Docker and Supabase CLI 3.4. Copy `.env.example` to `.env.local`, configure the Supabase project and backend, then run:
+Use Node 24 and Python 3.11. Start the frontend and backend from the repository root in separate terminals.
 
 ```sh
 npm ci
 npm run dev
-cd backend
-python -m pip install -e ".[dev]"
-uvicorn app.main:app --reload
 ```
 
-See [setup](docs/SETUP.md), [architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [deployment and migration](docs/DEPLOYMENT.md), and [tests](docs/TEST_INFRA.md).
+```sh
+python -m pip install -r backend/requirements.lock -e "./backend[dev]"
+python -m uvicorn app.main:app --port 8000
+```
 
-Scheduling is an estimate rather than a hardware control system. Execution progress reflects reported events; connect actual telemetry before relying on it for automation.
+Open `http://localhost:3000/dashboard/coordinator`. The built-in synthetic grid profile works without credentials. The historical snapshot is optional. For Google sign-in and stored schedules, configure Supabase separately. [Setup](docs/SETUP.md) · [Documentation index](docs/INDEX.md)

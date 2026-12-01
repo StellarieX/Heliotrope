@@ -1,8 +1,8 @@
 # Heliotrope API
 
-Base URL: `process.env.NEXT_PUBLIC_BACKEND_URL` (default `http://localhost:8000`). All paths below are prefixed with `/api/v1` except `GET /`. Interactive docs at `GET /docs`. Execution and simulation routes, and account deletion, require a verified Supabase access token in `Authorization: Bearer <token>`. A signed-in user can access only their own schedules.
+The development frontend calls `http://localhost:8000` by default. Production can proxy `/api/v1` requests through Next.js. FastAPI serves interactive documentation at `/docs`. Execution, account simulation, and account deletion require a Supabase access token in `Authorization: Bearer <token>`. Account schedule queries are scoped to the verified user. [Setup](SETUP.md) · [Deployment](DEPLOYMENT.md)
 
-Error shape: `{detail, code, message}` where code is one of `invalid_scheduler`, `unknown_model`, `invalid_request`, `invalid_transition`, `override_rejected`, `provider_unavailable`, `not_found`, `internal_error`, `http_error`. Validation failures (FastAPI request models) are 422 `invalid_request`; `detail` preserves the pydantic error list (arrays for 422s — clients must not assume a string). Response-schema failures are 500 `internal_error`; framework 404s are `not_found`. `INFEASIBLE` results are HTTP 200 with `status: "INFEASIBLE"`.
+Errors use `{detail, code, message}`. Request-model validation returns 422 `invalid_request` with a Pydantic error array in `detail`. Response validation returns 500 `internal_error`. Framework 404 responses use `not_found`. An optimizer can return HTTP 200 with `status: "INFEASIBLE"` when the inputs are valid and the constraints cannot be satisfied.
 
 | # | Method + Path | Request | Response | Errors |
 |---|---|---|---|---|
@@ -17,12 +17,13 @@ Error shape: `{detail, code, message}` where code is one of `invalid_scheduler`,
 | 8b | `POST /api/v1/loads/prioritize` | `{loads: [{id, name, kind?, power_kw (0..1000), hours_until_ready (0..168), flex_hours?}]}` (1 to 25 loads) | `{provider: "jev"\|"mixed"\|"heuristic", items: [{id, score 0..100, band, reason, source, importance?, importance_label?, importance_confidence?}] (most pressing first), notes[]}`. Jev rates how essential each appliance is (Score, confidence-gated at 0.5); time pressure, size and flexibility are computed here. All loads go to Jev in ONE request. `provider` is `jev` only when every load was Jev-scored, `mixed` when only some were, `heuristic` when none were (unconfigured, unreachable, or answers below the confidence gate); `notes` says why. After an outage Jev is skipped for 30 s so the fallback is immediate | 422 `invalid_request` |
 | 9 | `POST /api/v1/schedule` | `{jobs: LoadSpec[] (≥1), capacity_kw (>0), capacity_profile_kw?: number[] (per-slot kW, len == horizon slots; overrides scalar per slot), scheduler: "ASAP"\|"GREEDY"\|"CPSAT" (case-insensitive), objective?, horizon?, tariff?, solver_config?, carbon_provider?, carbon_start?, carbon_end?, carbon_resolution_minutes?, carbon?: {mode, forecast_model, forecast_mode: ACTUAL\|EXPECTED\|ROBUST, risk_weight, deadline_buffer_minutes, lookback_days, coverage, history_days, actual_signal?}, explain?}` | `SchedulerResult` + `warnings[]` + `forecast{mode, ...provenance}` + optional `realized{realized_co2_kg, forecast_expected_co2_kg, forecast_error_kg, ...}`; `status` FEASIBLE/OPTIMAL or INFEASIBLE (200) | 400 `invalid_scheduler`, 422 `invalid_request`, 503 `provider_unavailable` |
 | 10 | `POST /api/v1/schedule/compare` | same as #9 + `schedulers?: string[]` | `{results: {ASAP, GREEDY, CPSAT} SchedulerResult, warnings[]}` | same as #9 |
-| 11 | `POST /api/v1/coordination/schedule` | `CoordinationRequest{jobs: LoadSpec[] (with participant_id), capacity_kw, capacity_profile_kw?: number[] (per-slot kW, len == horizon slots; overrides scalar per slot), coordination_mode?, fairness_mode?, horizon?, carbon_provider?, carbon_start?, carbon_end?, carbon_resolution_minutes?, ...}` — mismatched profile length is 422 `invalid_request` | `CoordinationResult{status, coordination_mode, participants[{participant_id, inconvenience_score, delay_minutes, jobs_shifted, job_count, co2_kg}], jobs[{participant_id, job_id, name, scheduled_start/end, energy_kwh, power_kw, delay_minutes, carbon_kg, reason}], aggregate_profile[] (capacity_kw is per-slot when a profile is given), congestion_profile[], metrics{total_energy_kwh, total_co2_kg, peak_kw, capacity_violations, total_delay_minutes, worst_inconvenience, participant_count, job_count, solve_time_ms}, fairness_mode, solver_status, reason, signal_provenance}` | 422 `invalid_request`, 503 `provider_unavailable` |
+| 11 | `POST /api/v1/coordination/schedule` | `CoordinationRequest{participants: [{id, name?, priority_weight?, max_inconvenience_slots?}], shared_resource: {capacity_kw, capacity_profile_kw?}, jobs: LoadSpec[] (each with a known participant_id), baseline_kw?, coordination_mode?, fairness_mode?, weights?, solver_config?, carbon_provider?, carbon_start?, carbon_end?, carbon_resolution_minutes?}`. A capacity profile overrides the scalar per slot and must match the horizon length. | `CoordinationResult{status, coordination_mode, participants[{participant_id, inconvenience_score, delay_minutes, jobs_shifted, job_count, co2_kg}], jobs[{participant_id, job_id, name, scheduled_start/end, energy_kwh, power_kw, delay_minutes, carbon_kg, reason}], aggregate_profile[], congestion_profile[], metrics{total_energy_kwh, total_co2_kg, peak_kw, capacity_violations, total_delay_minutes, worst_inconvenience, participant_count, job_count, solve_time_ms}, fairness_mode, solver_status, reason, signal_provenance}` | 422 `invalid_request`, 503 `provider_unavailable` |
 | 12 | `POST /api/v1/coordination/compare` | same as #11 | `{independent: CoordinationResult, coordinated: CoordinationResult}` | same as #11 |
+| 12c | `GET /api/v1/coordination/replay` | Optional query parameters `scenario`, `fairness`, and `disruption`. Defaults to `shared-feeder`, `MAX`, and `false`. | Fixed-scenario comparison, slot profiles, carbon provenance, and optional diagnostics or recovery | 422 `invalid_request`, 503 `provider_unavailable` |
 | — | Anti-herding pool (#9, #10, #13, replans) | `share_pool?: bool` (default `false` on #9/#10, `true` on #13), `pool_exclude_schedule_id?` (#9/#10), `replaces_schedule_id?` (#13: cancels the caller's previous plan first) | `pool{applied, active_schedules, peak_pooled_kw, beta}`: aggregate kW only, never ids or names. Other active plans' load raises each slot's objective carbon by a logistic factor in `[1, 1 + POOL_BETA]`; deadlines, capacity and reported CO₂ are unchanged | — |
 | 12b | `GET /api/v1/pool/stats?start&end&resolution_minutes` | query: `start`, `end` (tz-aware ISO-8601; naive is 422 `invalid_request`; default now floored to 15 min through +24 h; window at most 7 days), `resolution_minutes` (5/15/30/60, default 15) | `{generated_at, start, end, resolution_minutes, active_schedules, active_loads, total_planned_kwh, peak_kw, peak_at (null when no load), average_kw (mean over slots that carry load, 0 if none), peak_to_average (null when no load; 1.0 is flat, higher is more crowded), slots[{timestamp, kw}] (every slot, zeros included), pool{enabled, beta, ref_kw, scale_kw}}`. The planned load of all live, unfinished schedules in the window (the same pool that tilts new plans away from crowded slots), summed per slot. Aggregates only: no schedule ids, job ids, names or per-user rows; nothing is cached per user. `active_schedules` / `active_loads` count plans / non-finished jobs with load in the window. `start`/`end` echo the slot grid actually used. Planned, not metered | 422 `invalid_request` |
 | 13 | `POST /api/v1/schedules/plan` | #9 shape + `execution?: {policy: MANUAL\|PERIODIC\|EVENT_DRIVEN\|HYBRID, horizon_minutes?, reoptimization_interval_minutes?, commitment_window_minutes?, min_shift_minutes?, change_penalty_weight?, improvement_threshold_percent?}` | `ExecutionState{schedule_id, lifecycle, version: 1, solver_status, jobs[{job_id, participant_id, status, scheduled_start/end, energy_delivered_kwh, expected_energy_kwh, note}]}` + `warnings` | same as #9 |
-| 14 | `POST /api/v1/schedules/plan-coordinated` | #11 shape + `execution?` (as #13) | `ExecutionState` + `coordination: CoordinationResult`; INFEASIBLE building returns the coordination result (200) without creating a record | 422 `invalid_request`, 503 `provider_unavailable` |
+| 14 | `POST /api/v1/schedules/plan-coordinated` | #11 shape + `execution?` (as #13). Requires `coordination_mode: COORDINATED`. | `ExecutionState` + `coordination: CoordinationResult` on success. If the solve produces no plan, returns the `CoordinationResult` with HTTP 200 and creates no schedule. | 422 `invalid_request`, 503 `provider_unavailable` |
 | 15 | `GET /api/v1/schedules/{id}/state` | path `schedule_id` | `ExecutionState` (live truth): `{schedule_id, lifecycle, version, solver_status, jobs[{job_id, participant_id, status, scheduled_start, scheduled_end, deadline_at (end of the job's last allowed slot), energy_delivered_kwh, expected_energy_kwh, note, source}]}` | 404 `not_found` |
 | 16 | `GET /api/v1/schedules/{id}/history` | path `schedule_id` | `{schedule_id, lifecycle, versions[{version, created_at, reason, solver_status, carbon_estimate_kg, peak_kw, changed_jobs[{job_id, previous_start, new_start, previous_end, new_end, change_minutes, reason}]}]}` | 404 `not_found` |
 | 17 | `POST /api/v1/schedules/{id}/events` | `{event_type: CARBON_FORECAST_UPDATED\|JOB_ADDED\|JOB_REMOVED\|JOB_STARTED\|JOB_COMPLETED\|JOB_MISSED\|JOB_FAILED\|JOB_PAUSED\|JOB_RESUMED\|CAPACITY_CHANGED\|USER_OVERRIDE\|CLOCK_ADVANCED, timestamp?, job_id?, participant_id?, payload? (energy_delivered_kwh, delivered_slots)}` | `{state: ExecutionState, replan_advised, notes[], replanned? (auto-replan under EVENT_DRIVEN/HYBRID)}` | 404 `not_found`, 422 `invalid_transition` |
@@ -34,9 +35,19 @@ Error shape: `{detail, code, message}` where code is one of `invalid_scheduler`,
 | 23 | `GET /api/v1/schedules/active` | Supabase access token | The account's latest active `ExecutionState`, available on another device | 401 `unauthorized`, 404 `not_found` |
 | 24 | `DELETE /api/v1/account` | Supabase access token from a recent sign-in | 204. Deletes the Auth user and cascades to their profile, loads and execution plans | 401 `unauthorized`, 403 `forbidden`, 503 `service_unavailable` |
 
-Planning distinguishes a proven infeasible schedule from a solver timeout. A timeout returns 503 `solve_timeout` and preserves the previous plan.
+`POST /api/v1/schedules/plan` distinguishes proven infeasibility from a solver timeout. A timeout returns 503 `solve_timeout` and preserves the previous plan.
 
-`GET /api/v1/coordination/replay` runs the fixed [shared feeder scenarios](FEEDER_REPLAY.md). Query parameters are `scenario` (`shared-feeder` or `short-deadline`), `fairness` (`AVG` or `MAX`), and `disruption` (boolean). The response includes slot-level intensity, source provenance, the independent and coordinated results, the centralized ASAP baseline, and either a deadline retest or a missed-start recovery when applicable. The endpoint is stateless and accepts no account schedule IDs or user-supplied loads.
+## Shared feeder replay response
+
+`scenario` accepts `shared-feeder` and `short-deadline`. `fairness` accepts `AVG` and `MAX`. Set `disruption=true` to request missed-start recovery when coordination produced a plan. The public endpoint runs a fixed workload without signing in or writing a schedule. [Scenarios and methodology](FEEDER_REPLAY.md)
+
+| Field | Contents |
+| --- | --- |
+| `capacity_kw`, `baseline_kw`, `slot_minutes`, `required_kwh`, `deadline` | Feeder limit, background demand, slot length, required charging energy, and UTC deadline |
+| `carbon`, `slots` | Carbon source type, label and optional URL, followed by `{timestamp, gco2_per_kwh}` readings |
+| `comparison` | `independent` and `coordinated` results, an `asap` baseline with `{status, profile_kw, co2_kg}`, and `solver` metadata for a coordinated solution when available |
+| `diagnostic` | `{available_kwh, extension_minutes, retest_status}` after proven short-deadline infeasibility. Otherwise `null`. |
+| `recovery` | `null` if skipped or unavailable. An attempted recovery includes a status and missed-start details. An accepted recovery adds `version`, `profile_kw`, `committed_jobs`, and `changes`. A rejected candidate includes `reason`. |
 
 ## Examples
 
@@ -91,12 +102,28 @@ curl -X POST http://localhost:8000/api/v1/schedules/<id>/events \
   -d '{"event_type":"JOB_STARTED","job_id":"dishwasher-1","timestamp":"2026-10-05T20:00:00+00:00"}'
 ```
 
-Coordination:
+Shared feeder replay with a missed start:
+
+```bash
+curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=MAX&disruption=true'
+```
+
+Coordination with custom loads:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/coordination/schedule \
   -H 'Content-Type: application/json' \
-  -d '{"jobs":[{...LoadSpec with participant_id...}],"capacity_kw":10,"coordination_mode":"COORDINATED"}'
+  -d '{
+    "participants": [{"id": "bay-1"}, {"id": "bay-2"}],
+    "shared_resource": {"capacity_kw": 12},
+    "carbon_provider": "synthetic",
+    "coordination_mode": "COORDINATED",
+    "fairness_mode": "MAX",
+    "jobs": [
+      {"id": "charge-1", "participant_id": "bay-1", "normalized_name": "Bay 1 charge", "category": "EV charging", "job_type": "DEFERRABLE_ATOMIC", "power_kw": 8, "duration_minutes": 60, "release_at": "2026-12-01T00:00:00Z", "deadline_at": "2026-12-01T03:00:00Z"},
+      {"id": "charge-2", "participant_id": "bay-2", "normalized_name": "Bay 2 charge", "category": "EV charging", "job_type": "DEFERRABLE_ATOMIC", "power_kw": 8, "duration_minutes": 60, "release_at": "2026-12-01T00:00:00Z", "deadline_at": "2026-12-01T03:00:00Z"}
+    ]
+  }'
 ```
 
 Notes: `LoadSpec` unknown fields are `null` (never 0). Forecast `coverage` is in (0,1) exclusive — boundaries are 422. `resolution_minutes` must be one of 5/15/30/60. Schedule `carbon_start`/`carbon_end` must be both-or-neither; naive datetimes are 422. Frontend calls wrap these via `lib/api/client.ts` (`getHealth`, `getCarbonSignal`, `getCarbonForecast`, `classifyLoad`, `validateLoad`, `scheduleJobs`, `planSchedule`, `getScheduleState`, `getScheduleHistory`, `postScheduleEvent`, `replanSchedule`, `advanceSimulation`, `coordinateBuilding`, `compareCoordination`).

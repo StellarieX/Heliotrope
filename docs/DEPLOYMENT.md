@@ -6,6 +6,8 @@ Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` on the
 
 For the Vercel same-origin rewrite, set `BACKEND_URL` and leave `NEXT_PUBLIC_BACKEND_URL` unset. Configure exact CORS origins if calling the backend cross-origin. Render's Blueprint lists required backend variables.
 
+The shared feeder replay serves the synthetic profile on a standard backend image. To use the historical profile, provide the downloaded CSV as `data/feeder-grid.csv` relative to the backend runtime root (`/srv` in the Docker image). The build copies the application code and leaves the local snapshot outside the image. The replay reads the file locally, independently of `CARBON_PROVIDER`. [Historical snapshot setup](FEEDER_REPLAY.md#historical-intensity)
+
 ## Importing historical data
 
 Back up the Firebase export and SQLite database, and take a restorable PostgreSQL backup. Import or create Supabase Auth accounts separately, verify their identities, and explicitly map each Firebase UID to its Supabase UUID. Verify a schedule's ownership separately because the previous store carried no account identifier. Freeze writes during cutover and rehearse on an isolated database first. Fold `users/{uid}/settings/prefs.maxPowerKw` into `profile.maxPowerKw` in the normalized export.

@@ -1,8 +1,9 @@
 # Heliotrope Backend
 
 FastAPI service: scheduling (ASAP/greedy/CP-SAT), carbon signals, forecasting,
-load classification/validation, multi-user coordination, execution +
-simulation. Title `Heliotrope Backend` (`app/main.py:16`).
+load classification and validation, shared-feeder coordination, and account
+execution. The public replay runs a fixed charging workload without credentials.
+Account schedules use Supabase Auth and PostgreSQL. [Architecture](../docs/ARCHITECTURE.md)
 
 ## Run
 
@@ -44,6 +45,7 @@ Endpoints under `/api/v1` include:
 - `POST /loads/classify`, `POST /loads/validate`
 - `POST /schedule`, `POST /schedule/compare`
 - `POST /coordination/schedule`, `POST /coordination/compare`
+- `GET /coordination/replay` (public, stateless comparison and missed-start replay)
 - `POST /schedules/plan`, `POST /schedules/plan-coordinated`,
   `GET /schedules/{id}/state`, `GET /schedules/{id}/history`,
   `POST /schedules/{id}/events`, `POST /schedules/{id}/replan`,
@@ -78,11 +80,15 @@ coordinated CP-SAT model, the validator, and the simulator's capacity check;
 a length mismatch is 422 `invalid_request`. The replan body accepts the same
 `capacity_profile_kw` (scalar-only replan clears a previous profile).
 
+See the API reference for the request and response fields. [API](../docs/API.md)
+
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest tests -q   # from backend/ (38 files, configured in pyproject.toml:17)
+.venv/Scripts/python -m pytest tests -q   # from backend/
 ```
+
+Database-backed account tests and the separate end-to-end suite are documented in the repository test guide. [Test infrastructure](../docs/TEST_INFRA.md)
 
 ## Storage
 
