@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 — Shared feeder coordinator, minimum-charge guarantee, and Supabase migration (2026-12-01)
 
-- Added a shared feeder coordinator that compares independent charging, centralized ASAP, and coordinated CP-SAT with both average-delay and worst-case-delay objectives.
-- Added missed-start recovery with commitment checks and a short-deadline scenario with a verified one-hour extension.
-- Added optional Great Britain historical grid intensity with source and date labels. The replay uses a labeled synthetic profile when the snapshot is absent.
+- **Shared feeder coordinator (`/dashboard/coordinator`, `GET /api/v1/coordination/replay`).** Compares independent carbon-greedy herding (50 kW peak, 60 min overload), centralized ASAP (18 kW), pure carbon-aware coordinated CP-SAT (18 kW), and a two-stage minimum-charge guarantee (`4 kWh` by Hour 2, `8 kWh` by Hour 6) with disjoint stage windows and a per-bay `<= 8 kW` non-overlap guard.
+- **Interactive Hour-2 unplug inspector.** Lets users select any bay (`Bay 1`–`Bay 6`) and unplug time to compare remaining kWh, readiness status (`0 / 6` stranded under minimum-charge guarantee vs. `2 / 6` under ASAP and `6 / 6` under pure carbon), and the exact carbon cost of readiness (`+0.176 kg CO₂` on the NESO Dec 1 snapshot).
+- **MPERC FY 2026-27 HT ToD INR accounting & tariff wiring.** Reports charging-only electricity cost in INR (excluding the 2 kW background load) evaluated in IST (`Night ₹7.00`, `Peak ₹8.40`, `Solar ₹5.60/kWh`) with strictly separated carbon and tariff provenance labels; wires `CoordinationRequest.tariff` and optional `cost`/`peak` weights through `MultiUserCoordinator._merged_input`.
+- **Resilience & honest provenance.** Added atomic contiguity and completed-job guards in `_recover` for missed-start receding-horizon recovery, a 2-hour infeasible deadline diagnostic with a verified 1-hour extension, and SHA-256 sidecar verification (`feeder-grid.meta.json`) so unverified local CSVs are labeled `"Local CSV snapshot"` instead of NESO actuals.
+- **Supabase migration & scheduler fixes.** Migrated authentication, profiles, and execution persistence from Firebase/SQLite to Supabase Auth and PostgreSQL with RLS; aligned thermal preflight and comfort bounds with the CP-SAT solver and avoided storing empty or infeasible schedules.
 
 ## v0.4.0 — Demo-ready: live overrides, honest impact, hardened scheduler
 
