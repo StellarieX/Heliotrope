@@ -1,12 +1,22 @@
 # Heliotrope
 
-Heliotrope coordinates flexible electrical loads around feeder capacity and grid carbon intensity. The shared feeder coordinator compares six charging bays under independent carbon-greedy scheduling, centralized ASAP, and coordinated CP-SAT. It shows where independent schedules overload the feeder and how a coordinated plan can recover from a missed start. [Shared feeder replay](docs/FEEDER_REPLAY.md)
+Heliotrope schedules flexible electrical loads under a shared feeder limit. When chargers independently pick the same low-carbon hours, their combined demand can exceed that limit. The feeder coordinator compares independent scheduling, centralized earliest-feasible scheduling (ASAP), and joint scheduling with OR-Tools CP-SAT.
 
-The household dashboard schedules saved appliances from energy, runtime or temperature requirements and ready-by times. It compares ASAP, greedy, and CP-SAT plans. Deadlines, energy delivery, thermal comfort, and capacity are hard constraints. The household provider configured in the deployment blueprint uses weather to estimate grid carbon intensity.
+Use the coordinator to compare average- and worst-case-delay objectives, replay a missed charger start, or test a deadline that the feeder cannot meet. The household dashboard lets signed-in users save appliance loads and track schedule execution. [Architecture](docs/ARCHITECTURE.md)
 
-The feeder coordinator is a stateless replay of simulated loads and events. The authenticated household dashboard uses Supabase Auth for Google sign-in and PostgreSQL for private profiles, loads, preferences, and account-owned execution history. Public profiles expose the chosen username, display name, and photo.
+## Reference run
 
-## Local setup
+Six simulated 8 kW chargers each need 8 kWh. They share a 20 kW feeder with 2 kW of background demand. The run below uses published Great Britain grid intensity from December 1, 2026.
+
+| Schedule | Peak demand | Time above 20 kW | Estimated charging CO₂ |
+| --- | ---: | ---: | ---: |
+| Independent carbon-greedy | 50 kW | 60 min | 3.000 kg |
+| Centralized ASAP | 18 kW | 0 min | 3.528 kg |
+| Coordinated CP-SAT, worst-case delay | 18 kW | 0 min | 3.136 kg |
+
+In this run, switching from average delay to worst-case delay reduced the longest bay delay from 210 to 150 minutes. The missed-start replay preserved a committed charge and rescheduled all 48 kWh by the deadline. [Workload, data source, and reproduction](docs/FEEDER_REPLAY.md)
+
+## Run locally
 
 Use Node 24 and Python 3.11. Start the frontend and backend from the repository root in separate terminals.
 
@@ -20,4 +30,11 @@ python -m pip install -r backend/requirements.lock -e "./backend[dev]"
 python -m uvicorn app.main:app --port 8000
 ```
 
-Open `http://localhost:3000/dashboard/coordinator`. The built-in synthetic grid profile works without credentials. The historical snapshot is optional. For Google sign-in and stored schedules, configure Supabase separately. [Setup](docs/SETUP.md) · [Documentation index](docs/INDEX.md)
+Open the [local coordinator](http://localhost:3000/dashboard/coordinator). It runs without credentials using a labeled synthetic grid profile. To use the historical readings, run `python backend/scripts/fetch_feeder_grid.py` once after installing the backend. For Google sign-in and stored household schedules, see the [Supabase setup](docs/SETUP.md#enable-the-household-dashboard).
+
+## Documentation
+
+- [API reference](docs/API.md)
+- [Deployment and migration](docs/DEPLOYMENT.md)
+- [Tests](docs/TEST_INFRA.md)
+- [Contributing](CONTRIBUTING.md)
