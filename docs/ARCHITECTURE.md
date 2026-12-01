@@ -2,9 +2,9 @@
 
 ## Shared feeder replay
 
-The Next.js page at `/dashboard/coordinator` calls `GET /api/v1/coordination/replay` through `lib/api/client.ts`. FastAPI builds a fixed workload and a common horizon for each method. The coordinator runs greedy scheduling independently for each bay, runs CP-SAT jointly under the feeder limit, and runs centralized ASAP on the same merged input. A strict local CSV or the built-in synthetic profile supplies the intensity series. [Shared feeder scenarios and methodology](FEEDER_REPLAY.md)
+The Next.js page at `/dashboard/coordinator` calls `GET /api/v1/coordination/replay` through `lib/api/client.ts`. FastAPI builds a fixed workload and a common 30-minute horizon across independent greedy scheduling, centralized ASAP, pure carbon-aware coordinated CP-SAT, and two-stage minimum-charge guarantee CP-SAT (`floor` in `00:00–02:00 UTC`, `flex` in `02:00–06:00 UTC`), enforcing `<= 8 kW` per bay in every slot. A strict local CSV (with SHA-256 verification against `feeder-grid.meta.json`) or the built-in synthetic profile supplies the intensity series, while an IST-mapped `MPERC FY 2026-27 HT ToD` reference tariff prices charging-only energy in INR. [Shared feeder scenarios and methodology](FEEDER_REPLAY.md)
 
-The replay models a missed start with `RecedingHorizon`, the same replanning service used for account schedules. The replay applies stricter commitment handling by rejecting a candidate if the planner lifts the commitment freeze. The URL holds the scenario, fairness mode, and disruption flag. Reloading uses those inputs to reconstruct the result. The endpoint has no account session, database writes, hardware commands, or external grid requests at runtime.
+The replay models a missed start with `RecedingHorizon`, the same replanning service used for account schedules. `_recover` enforces completed-job status handling, atomic contiguity (`_assert_atomic_contiguity`), per-bay `<= 8 kW` limits, and rejects a candidate if the planner lifts the commitment freeze. The URL holds the scenario, fairness mode, guarantee flag, and disruption flag. Reloading uses those inputs to reconstruct the result. The endpoint has no account session, database writes, hardware commands, or external grid requests at runtime.
 
 ## Account data and execution
 

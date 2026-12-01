@@ -14,7 +14,7 @@ python -m pytest tests/e2e -q -m 'not live'
 
 ## Shared feeder replay
 
-`python -m pytest backend/tests/test_feeder_replay.py -q` checks the comparison, matched charging-energy accounting, both fairness objectives, missed-start recovery, deadline relaxation, and strict CSV coverage. It uses test data without requiring an account or a database. The production browser smoke check covers navigation from the landing page, switching fairness, recovery and reload, resetting the replay, the short-deadline scenario, and the readings table at 375 px. [Reference workload and results](FEEDER_REPLAY.md)
+`python -m pytest backend/tests/test_feeder_replay.py -q` checks the four-strategy comparison, matched charging-energy CO₂ and MPERC ToD INR accounting, minimax fairness bounds, per-bay `<= 8 kW` non-overlap between `floor` and `flex` stages, Hour-2 unplug trajectories and readiness costs across all six bays, atomic contiguity and guaranteed missed-start recovery, deadline relaxation diagnostics, and strict CSV coverage with SHA-256 sidecar provenance fallback. It uses fixture data without requiring an account or a database. Browser checks cover navigation, switching readiness and fairness controls, Hour-2 bay unplug selection, missed-start recovery and reload, the short-deadline diagnostic, and 375 px mobile layout without horizontal overflow. [Reference workload and results](FEEDER_REPLAY.md)
 
 ## Database and account integration
 

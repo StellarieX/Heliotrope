@@ -45,7 +45,7 @@ Endpoints under `/api/v1` include:
 - `POST /loads/classify`, `POST /loads/validate`
 - `POST /schedule`, `POST /schedule/compare`
 - `POST /coordination/schedule`, `POST /coordination/compare`
-- `GET /coordination/replay` (public, stateless comparison and missed-start replay)
+- `GET /coordination/replay` (public, stateless comparison, Hour-2 minimum-charge readiness, ToD INR cost, and missed-start replay)
 - `POST /schedules/plan`, `POST /schedules/plan-coordinated`,
   `GET /schedules/{id}/state`, `GET /schedules/{id}/history`,
   `POST /schedules/{id}/events`, `POST /schedules/{id}/replan`,

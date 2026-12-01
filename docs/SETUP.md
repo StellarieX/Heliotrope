@@ -13,7 +13,7 @@ Install and start the backend in a second terminal from the same directory. Acti
 
 ```sh
 python -m pip install -r backend/requirements.lock -e "./backend[dev]"
-python -m uvicorn app.main:app --port 8000
+python -m uvicorn app.main:app --app-dir backend --port 8000
 ```
 
 Open `http://localhost:3000/dashboard/coordinator`. By default, the development browser calls `http://localhost:8000` directly, with loopback CORS enabled by the backend. If you use a different backend URL, set `NEXT_PUBLIC_BACKEND_URL` in `.env.local` before starting Next.js. For a same-origin proxy, set `BACKEND_URL` and set `NEXT_PUBLIC_BACKEND_URL` to an empty value in development. [Shared feeder scenarios and historical data](FEEDER_REPLAY.md)

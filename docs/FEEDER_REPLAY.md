@@ -4,53 +4,59 @@ Open `http://localhost:3000/dashboard/coordinator` after starting the frontend a
 
 ## Workload and baselines
 
-Six 8 kW chargers each need a contiguous hour to deliver 8 kWh. The feeder limit is 20 kW, including a fixed 2 kW background load. All three methods use the same loads, deadlines, and 30-minute intensity series.
+Six 8 kW chargers (`bay-1` through `bay-6`) each require `8 kWh` (`48 kWh` total). The feeder limit is `20 kW`, including a fixed `2 kW` background demand (`18 kW` net charging headroom, allowing at most 2 concurrent 8 kW bays). All policies use the same loads, deadlines, and 30-minute carbon intensity and tariff series.
 
 | Method | Scheduling rule |
 | --- | --- |
-| Independent carbon-greedy | Each bay plans alone as if it had access to the full shared headroom. The combined load can exceed the feeder limit. |
-| Centralized ASAP | Places each charge at its earliest feasible time under the feeder limit, processing deadlines in order. |
-| Coordinated CP-SAT | Enforces capacity per slot and optimizes a weighted combination of carbon and participant delay. |
+| Independent carbon-greedy | Each bay plans alone with the optimistic whole-feeder headroom. Combined demand can exceed 20 kW. |
+| Centralized ASAP | Places each charge at its earliest feasible time under the feeder limit, ordered by deadline. |
+| Pure carbon-aware CP-SAT | Jointly enforces the 20 kW feeder limit per slot and minimizes carbon and participant delay. |
+| Minimum-charge guarantee CP-SAT | Splits each bay into a `4 kWh` Stage 1 floor (`00:00–02:00 UTC`) and a `4 kWh` Stage 2 flex job (`02:00–06:00 UTC`). |
 
-Delay is the positive difference from each bay’s centralized ASAP start. The average-delay objective weights each bay equally. The worst-case objective penalizes the largest mean delay across bays. Both objectives also include carbon, and different optimal schedules can tie on a given objective.
+Delay is the positive difference from each bay’s centralized ASAP start. `FairnessMode.MAX` bounds the worst-off bay’s delay (minimax), whereas `FairnessMode.AVG` minimizes total delay across bays. On six symmetric bays whose optimal slots all start at or after slot 4, `AVG` is permutation-invariant across optimal assignments, so `Minimum-charge guarantee` vs. `Pure carbon-aware` is the primary readiness comparison.
 
-## Early departure
+## Minimum-charge guarantee and early departure
 
-Pick a bay and unplug time to compare how much charge the car would have under centralized ASAP, the carbon-and-delay plan, and the early-charge guarantee. Each bay in the guarantee plan gets at least 4 kWh by hour two and exactly 8 kWh by hour six. That plan can pause between half-hour blocks at 8 kW. The comparison reads each original plan at the selected time. Full-plan emissions refer to the six-hour schedules.
+In `Minimum-charge guarantee` mode (`guarantee=true`), each bay is modeled as two disjoint 30-minute (`4 kWh`, `8 kW`) atomic jobs:
+- `bay-i-floor`: `release_at = 00:00 UTC`, `deadline_at = 02:00 UTC` (slots `0..3`, 6 bay-slots required out of 8 available).
+- `bay-i-flex`: `release_at = 02:00 UTC`, `deadline_at = 06:00 UTC` (slots `4..11`).
 
-With the historical snapshot, the guarantee delivered 4 kWh to every bay by hour two. At the same point, the worst-case-delay plan had delivered zero charge to all six bays, and ASAP had fully charged four. The guarantee cost 0.176 kg of estimated CO₂ compared with the optimal pausable schedule without the checkpoint. Both pausable solves used the same capacity and final energy targets.
+Setting `flex.release_at == floor.deadline_at` ensures Stage 1 and Stage 2 cannot occupy the same 30-minute slot, and `assert_per_bay_power_limit` enforces `<= 8 kW` per bay in every slot at runtime.
+
+Use the **Unplug a bay** controls (`Bay 1`–`Bay 6` buttons and time slider) to inspect cumulative charge, readiness status (`>= 4 kWh`), full-plan CO₂, and full-plan INR cost across Centralized ASAP, Pure carbon-aware CP-SAT, and Minimum-charge guarantee CP-SAT. On the December 1, 2026 historical snapshot at Hour 2:
+- Centralized ASAP leaves `Bay 5` and `Bay 6` at `0 kWh` (`2 / 6` stranded).
+- Pure carbon-aware CP-SAT leaves all 6 bays at `0 kWh` (`6 / 6` stranded) while waiting for cleaner slots.
+- Minimum-charge guarantee CP-SAT delivers `4 kWh` to every bay (`0 / 6` stranded) at a `0.176 kg CO₂` readiness cost relative to pure carbon-aware scheduling, while still saving `0.216 kg CO₂` and `₹44.80` compared with centralized ASAP.
 
 ## Recovery and infeasibility
 
-**Simulate missed start** advances the replay clock 30 minutes from the first planned start and treats one of the first charges as missed. The receding-horizon planner accounts for simulated charging already delivered and replans the remaining work. The missed charge can move. The replay accepts a revised plan only if it preserves committed allocations, the feeder limit, required energy, and deadlines. Reloading reconstructs the replay from the URL parameters. Account schedules use separate authenticated execution endpoints and PostgreSQL storage.
+**Simulate missed start** advances the replay clock 30 minutes from the first planned start and marks one started bay as `MISSED`. The receding-horizon planner accounts for already-delivered or completed allocations and replans the remaining work while preserving frozen commitments, feeder capacity, per-bay `<= 8 kW` bounds, atomic slot contiguity, total energy (`48 kWh`), and deadlines. Under `guarantee=true` on the historical snapshot (`started = slot 0`), recovery returns `OPTIMAL` (`18 kW` peak). On the synthetic profile (`started = slot 1`), only 4 bay-slots remain before Hour 2 for 5 remaining floors, so `_recover` reports `INFEASIBLE` without relaxing the Hour-2 deadline.
 
-**All bays due in two hours** requests 48 kWh in a window with at most 36 kWh of charging headroom. The solver checks the two-hour deadline, then tests a one-hour extension with the same loads and feeder limit.
+**All bays due in two hours** (`scenario=short-deadline`) requests `48 kWh` inside a 2-hour window with at most `36 kWh` of charging headroom. The solver proves `INFEASIBLE`, then verifies a 1-hour deadline extension (`OPTIMAL` / `FEASIBLE`).
 
-## Historical intensity
+## Historical intensity and ToD tariff provenance
 
-With the backend installed, run `python backend/scripts/fetch_feeder_grid.py` from the repository root. This one-time fetch writes 12 published half-hourly `actual` values for 00:00 to 06:00 UTC on December 1, 2026 to the Git-ignored `backend/data/feeder-grid.csv`. The replay reads that file locally through the strict CSV provider, shows the region and date, and reports an error for incomplete coverage. With no snapshot file, it uses the labeled synthetic profile. The household carbon provider is configured separately.
+Run `python backend/scripts/fetch_feeder_grid.py` once from the repository root to write the 12 published half-hourly `actual` values for `2026-12-01T00:00Z–06:00Z` to `backend/data/feeder-grid.csv` alongside a SHA-256 metadata sidecar `backend/data/feeder-grid.meta.json`. The replay validates completeness via `CSVProvider` (`missing_data="strict"`, returning HTTP 503 if incomplete or invalid) and only displays `"NESO Carbon Intensity API, Great Britain"` when the sidecar exists and its SHA-256 matches `feeder-grid.csv`; otherwise it labels the file `"Local CSV snapshot"`. Without a CSV file, the replay uses the labeled synthetic profile (`SYNTHETIC_INTENSITY`).
 
-Estimated charging emissions sum each slot’s charging energy in kWh times its grid intensity in gCO₂/kWh, then divide by 1,000 to report kgCO₂. Background electricity is included in feeder demand and excluded from all three charging-emissions totals. The loads and events are simulated in both modes.
+Estimated charging emissions sum each slot’s charging energy (`kWh`) times its grid intensity (`gCO₂/kWh`) divided by `1,000`. Charging-only electricity cost (`₹`) uses the reference `MPERC FY 2026-27 HT` Time-of-Day tariff evaluated in IST (`UTC+5:30`, mapping `00:00–06:00 UTC` to `05:30–11:30 IST`): Night (`22:00–06:00 IST`) at `₹7.00/kWh`, Peak (`06:00–09:00`, `17:00–22:00 IST`) at `₹8.40/kWh` (`+20%`), and Solar (`09:00–17:00 IST`) at `₹5.60/kWh` (`-20%`). The `2 kW` background demand is excluded from both CO₂ and INR totals.
 
 Historical average intensity is published by NESO and its partners for Great Britain under CC BY 4.0. [NESO Carbon Intensity API](https://carbonintensity.org.uk/) · [Daily series](https://api.carbonintensity.org.uk/intensity/date/2026-12-01) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 ## Reference run
 
-Observed locally using the historical snapshot and six-hour deadline. These values describe this workload and solver run.
+Observed on the December 1, 2026 historical snapshot (`fairness=MAX`):
 
-| Metric | Observed result |
-| --- | --- |
-| Independent charging | 50 kW peak, with 60 minutes above the 20 kW feeder limit |
-| Coordinated charging | 18 kW peak, with zero minutes above the limit |
-| Longest bay delay | 210 minutes with average delay and 150 minutes with worst-case delay |
-| Estimated charging emissions | 3.528 kgCO₂ for centralized ASAP and 3.136 kgCO₂ for both coordinated plans |
-| Missed-start recovery under worst-case delay | 18 kW peak, 48 kWh scheduled by the deadline, and one committed allocation preserved |
-| Two-hour deadline | `INFEASIBLE`. The one-hour extension returned a feasible plan. |
+| Strategy | Peak kW | Overload | Min @ Hr 2 | Stranded @ Hr 2 | Est. CO₂ | Readiness cost (CO₂) | Est. Cost (INR) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent carbon-greedy | 50 kW | 60 min | 0.0 kWh | 6 / 6 | 3.000 kg | — | ₹268.80 |
+| Centralized ASAP | 18 kW | 0 min | 0.0 kWh | 2 / 6 | 3.528 kg | — | ₹392.00 |
+| Pure carbon-aware CP-SAT | 18 kW | 0 min | 0.0 kWh | 6 / 6 | 3.136 kg | 0.000 kg (ref) | ₹313.60 |
+| Minimum-charge guarantee CP-SAT | 18 kW | 0 min | 4.0 kWh | 0 / 6 | 3.312 kg | +0.176 kg | ₹347.20 |
 
 ## Reproduce the results
 
 ```sh
-curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=MAX&disruption=true'
-curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=AVG'
+curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=MAX'
+curl 'http://localhost:8000/api/v1/coordination/replay?scenario=shared-feeder&fairness=MAX&guarantee=true&disruption=true'
 curl 'http://localhost:8000/api/v1/coordination/replay?scenario=short-deadline&fairness=MAX'
 ```
