@@ -56,11 +56,6 @@ export function classifyJob(name: string): JobClass {
   return { category: "Other", shiftable: true, why: "treated as one movable block — correct us if always-on" };
 }
 
-// Back-compat: category only.
-export function classifyKind(name: string): string {
-  return classifyJob(name).category;
-}
-
 import type { JobType } from "./api/types";
 
 // Local scoring heuristic: state in, structured Score + band + reason out.

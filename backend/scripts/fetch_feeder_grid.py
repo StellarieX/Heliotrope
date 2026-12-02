@@ -6,7 +6,6 @@ from typing import Literal
 from app.services.feeder_replay import (
     AUDITED_CSV,
     LIVE_CSV,
-    clear_replay_cache,
     fetch_audited_snapshot,
     live_meta_path,
     replay_signal,
@@ -24,11 +23,11 @@ def main() -> None:
     args = parser.parse_args()
     target: Literal["live", "audited", "all"] = args.source
 
-    clear_replay_cache()
     if target in ("live", "all"):
-        signal, provenance = replay_signal(source="live")
+        signal, provenance = replay_signal(source="live", refresh=True)
+        action = "Saved" if provenance["type"] == "LIVE" else "Using cached"
         print(
-            f"Saved {len(signal.points)} live NESO slots ({provenance['window_start']} to "
+            f"{action} {len(signal.points)} live NESO slots ({provenance['window_start']} to "
             f"{provenance['window_end']}) to {LIVE_CSV} (meta: {live_meta_path(LIVE_CSV)})"
         )
     if target in ("audited", "all"):

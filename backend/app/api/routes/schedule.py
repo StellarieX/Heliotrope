@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 
 import math
 
+from ..responses import error_response as _err
 from ...core.auth import verified_user
 from ...domain.forecasting import ForecastConfig, ForecastMode
 from ...domain.horizon import HorizonError, SchedulingHorizon
@@ -45,13 +46,6 @@ from ...services.schedulers import SchedulerName
 router = APIRouter()
 service = SchedulerService()
 forecast_service = ForecastService()
-
-
-def _err(detail: str, code: str, status: int) -> JSONResponse:
-    return JSONResponse(
-        status_code=status,
-        content={"detail": detail, "code": code, "message": detail},
-    )
 
 
 def _parse_aware_iso(value: str, field: str) -> datetime:

@@ -1,14 +1,16 @@
 """Bounded feeder scenarios using live NESO grid data and receding-horizon recovery."""
 
+import csv
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-import hashlib
+from http.client import IncompleteRead
+from io import StringIO
 import json
+import math
 from pathlib import Path
 import threading
 import time
 from typing import Literal
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from ..domain.carbon import CarbonPoint, CarbonSignal, Quality, SignalType
@@ -27,7 +29,7 @@ from .feeder_readiness import (
     charging_cost_inr,
     compare_early_departure,
 )
-from .providers.csv_provider import CSVConfig, CSVProvider, ProviderDataInvalid
+from .feeder_snapshot import live_meta_path, publish_snapshot, read_snapshot
 from .receding import RecedingHorizon, RemainingInfeasible, freeze_commitment
 from .schedulers.asap import ASAPScheduler
 
@@ -61,10 +63,6 @@ _live_cache_lock = threading.Lock()
 _live_cache: tuple[datetime, float, CarbonSignal, dict] | None = None
 
 
-def live_meta_path(csv_path: Path) -> Path:
-    return csv_path.with_suffix(".meta.json")
-
-
 def _current_slot_start(now: datetime | None = None) -> datetime:
     utc_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     minute = 0 if utc_now.minute < 30 else 30
@@ -85,23 +83,33 @@ def _fetch_neso_rows(url: str) -> list[dict]:
     return rows
 
 
-def _parse_neso_rows(rows: list[dict], start: datetime) -> list[CarbonPoint]:
+def _utc_timestamp(raw: str) -> datetime:
+    parsed = datetime.fromisoformat(raw)
+    if parsed.tzinfo is None:
+        raise ValueError("Feeder snapshot timestamps must include a UTC offset")
+    return parsed.astimezone(timezone.utc)
+
+
+def _valid_intensity(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return value >= 0 and (isinstance(value, int) or math.isfinite(value))
+
+
+def _parse_neso_rows(rows: list[dict], start: datetime, *, actuals_only: bool = False) -> list[CarbonPoint]:
     by_slot: dict[datetime, tuple[int, bool]] = {}
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("from"), str):
             continue
-        raw_from = row["from"].strip()
-        if raw_from.endswith("Z"):
-            raw_from = raw_from[:-1] + "+00:00"
-        slot_ts = datetime.fromisoformat(raw_from).astimezone(timezone.utc)
+        slot_ts = _utc_timestamp(row["from"].strip())
         intensity = row.get("intensity")
         if not isinstance(intensity, dict):
             continue
         actual = intensity.get("actual")
         forecast = intensity.get("forecast")
-        if isinstance(actual, (int, float)) and not isinstance(actual, bool) and actual >= 0:
+        if _valid_intensity(actual):
             by_slot[slot_ts] = (int(round(actual)), False)
-        elif isinstance(forecast, (int, float)) and not isinstance(forecast, bool) and forecast >= 0:
+        elif not actuals_only and _valid_intensity(forecast) and slot_ts not in by_slot:
             by_slot[slot_ts] = (int(round(forecast)), True)
 
     points: list[CarbonPoint] = []
@@ -109,7 +117,8 @@ def _parse_neso_rows(rows: list[dict], start: datetime) -> list[CarbonPoint]:
         slot_ts = start + i * SLOT
         entry = by_slot.get(slot_ts)
         if entry is None:
-            raise ValueError(f"NESO response missing slot {slot_ts.isoformat()}")
+            requirement = "actual intensity for slot" if actuals_only else "slot"
+            raise ValueError(f"NESO response missing {requirement} {slot_ts.isoformat()}")
         value, is_forecast = entry
         points.append(
             CarbonPoint(
@@ -118,25 +127,22 @@ def _parse_neso_rows(rows: list[dict], start: datetime) -> list[CarbonPoint]:
                 signal_type=SignalType.AVERAGE,
                 quality=Quality.ESTIMATED if is_forecast else Quality.MEASURED,
                 is_forecast=is_forecast,
-                source=LIVE_SOURCE,
+                source=AUDITED_SOURCE if actuals_only else LIVE_SOURCE,
             )
         )
     return points
 
 
-def _persist_live_snapshot(csv_path: Path, points: list[CarbonPoint], meta: dict) -> None:
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    pending = csv_path.with_suffix(".tmp")
-    lines = ["timestamp,carbon_intensity_gco2_per_kwh\n"]
-    lines.extend(f"{p.time.isoformat()},{int(round(p.gco2_per_kwh))}\n" for p in points)
-    pending.write_text("".join(lines), encoding="utf-8")
-    pending.replace(csv_path)
-
-    sha256 = hashlib.sha256(csv_path.read_bytes()).hexdigest()
-    meta_path = live_meta_path(csv_path)
-    meta_pending = meta_path.with_suffix(".tmp")
-    meta_pending.write_text(json.dumps({**meta, "sha256": sha256}, indent=2) + "\n", encoding="utf-8")
-    meta_pending.replace(meta_path)
+def _persist_snapshot(csv_path: Path, points: list[CarbonPoint], meta: dict) -> bool:
+    with StringIO(newline="") as csv_text:
+        writer = csv.writer(csv_text, lineterminator="\n")
+        writer.writerow(("timestamp", "carbon_intensity_gco2_per_kwh", "is_forecast"))
+        writer.writerows(
+            (point.time.isoformat(), int(round(point.gco2_per_kwh)), str(point.is_forecast).lower())
+            for point in points
+        )
+        data = csv_text.getvalue().encode("utf-8")
+    return publish_snapshot(csv_path, data, meta)
 
 
 def _load_verified_disk_snapshot(
@@ -144,56 +150,68 @@ def _load_verified_disk_snapshot(
     *,
     prov_type: Literal["CACHED", "AUDITED"],
     source_label: str,
-    default_start: datetime | None = None,
-    default_fetched_at: str | None = None,
-    default_url: str | None = None,
 ) -> tuple[CarbonSignal, dict] | None:
-    meta_path = live_meta_path(csv_path)
-    if not csv_path.is_file() or not meta_path.is_file():
+    published = read_snapshot(csv_path)
+    if published is None:
         return None
+    data, meta = published
     try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        actual_sha = hashlib.sha256(csv_path.read_bytes()).hexdigest()
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(meta, dict) or meta.get("sha256") != actual_sha:
-        return None
-
-    raw_start = meta.get("start")
-    if isinstance(raw_start, str) and raw_start.strip():
-        try:
-            snap_start = datetime.fromisoformat(raw_start.replace("Z", "+00:00")).astimezone(timezone.utc)
-        except ValueError:
+        raw_start = meta["start"]
+        fetched_at = meta["fetched_at"]
+        snap_start = _utc_timestamp(raw_start)
+        _utc_timestamp(fetched_at)
+        if snap_start.minute % 30 or snap_start.second or snap_start.microsecond:
             return None
-    elif default_start is not None:
-        snap_start = default_start
-    else:
-        return None
+        audited = prov_type == "AUDITED"
+        if audited and snap_start != AUDITED_START:
+            return None
+        end = snap_start + SLOT_COUNT * SLOT
+        expected_url = AUDITED_URL if audited else live_neso_url(snap_start)
+        url = meta.get("url", expected_url)
+        if url != expected_url:
+            return None
 
-    raw_fetched = meta.get("fetched_at") or meta.get("date") or default_fetched_at
-    if not isinstance(raw_fetched, str) or not raw_fetched.strip():
-        return None
+        rows = csv.DictReader(StringIO(data.decode("utf-8"), newline=""), strict=True)
+        headers = rows.fieldnames or []
+        if not {"timestamp", "carbon_intensity_gco2_per_kwh"}.issubset(headers):
+            return None
+        forecast_known = "is_forecast" in headers
+        if audited and not forecast_known:
+            return None
 
-    end = snap_start + SLOT_COUNT * SLOT
-    try:
-        points, _, _ = CSVProvider(CSVConfig(path=str(csv_path))).get_signal(snap_start, end, 30)
-    except (ValueError, ProviderDataInvalid):
+        by_slot = {}
+        for row in rows:
+            timestamp = _utc_timestamp(row["timestamp"])
+            value = float(row["carbon_intensity_gco2_per_kwh"])
+            status = row.get("is_forecast")
+            if timestamp in by_slot or not _valid_intensity(value):
+                return None
+            if forecast_known and status not in ("true", "false"):
+                return None
+            if audited and status != "false":
+                return None
+            is_forecast = status != "false"
+            by_slot[timestamp] = CarbonPoint(
+                time=timestamp,
+                gco2_per_kwh=value,
+                signal_type=SignalType.AVERAGE,
+                quality=Quality.ESTIMATED if is_forecast else Quality.MEASURED,
+                is_forecast=is_forecast,
+                source=source_label,
+            )
+        points = [by_slot[snap_start + i * SLOT] for i in range(SLOT_COUNT)]
+    except (ValueError, TypeError, KeyError, OverflowError, csv.Error):
         return None
-    for p in points:
-        p.source = source_label
-        if prov_type == "AUDITED":
-            p.is_forecast = False
-            p.quality = Quality.MEASURED
-    url = meta.get("url")
-    resolved_url = url.strip() if isinstance(url, str) and url.strip() else default_url
     provenance = {
         "type": prov_type,
         "label": source_label,
-        "url": resolved_url,
-        "fetched_at": raw_fetched.strip(),
+        "url": url,
+        "fetched_at": fetched_at,
         "window_start": snap_start.isoformat(),
         "window_end": end.isoformat(),
     }
+    if not forecast_known:
+        provenance["forecast_status"] = "unknown"
     return CarbonSignal(start=snap_start, end=end, resolution_minutes=30, points=points, source=source_label), provenance
 
 
@@ -210,22 +228,15 @@ def _load_verified_audited_snapshot(csv_path: Path) -> tuple[CarbonSignal, dict]
         csv_path,
         prov_type="AUDITED",
         source_label=AUDITED_SOURCE,
-        default_start=AUDITED_START,
-        default_fetched_at=AUDITED_DATE,
-        default_url=AUDITED_URL,
     )
 
 
 def fetch_audited_snapshot(csv_path: Path = AUDITED_CSV) -> tuple[CarbonSignal, dict]:
     """Fetch the historical Dec 1, 2026 NESO actuals and persist with a SHA-256 sidecar."""
+    fetched_at = datetime.now(timezone.utc).isoformat()
     rows = _fetch_neso_rows(AUDITED_URL)
-    points = _parse_neso_rows(rows, AUDITED_START)
-    for p in points:
-        p.source = AUDITED_SOURCE
-        p.is_forecast = False
-        p.quality = Quality.MEASURED
-    fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-    _persist_live_snapshot(
+    points = _parse_neso_rows(rows, AUDITED_START, actuals_only=True)
+    _persist_snapshot(
         csv_path,
         points,
         {
@@ -286,62 +297,68 @@ def tariff_metadata() -> dict:
     }
 
 
-def replay_signal(source: GridSource = "live") -> tuple[CarbonSignal, dict]:
+def replay_signal(source: GridSource = "live", *, refresh: bool = False) -> tuple[CarbonSignal, dict]:
     if source == "audited":
         audited = _load_verified_audited_snapshot(AUDITED_CSV)
         if audited is None:
             raise ProviderNotAvailable(
-                "Audited Dec 1 NESO snapshot is missing or failed SHA-256 verification. Run fetch_feeder_grid.py --source audited."
+                "Audited Dec 1 NESO snapshot is missing, unclassified or failed verification. Run fetch_feeder_grid.py --source audited."
             )
         return audited
 
     global _live_cache
-    start = _current_slot_start()
-    end = start + SLOT_COUNT * SLOT
-    now_mono = time.monotonic()
     with _live_cache_lock:
-        if _live_cache is not None:
+        start = _current_slot_start()
+        now_mono = time.monotonic()
+        if _live_cache is not None and not refresh:
             cached_start, cached_at_mono, cached_signal, cached_prov = _live_cache
             if cached_start == start and (now_mono - cached_at_mono) < LIVE_CACHE_TTL_SECONDS:
                 return cached_signal, cached_prov
+        signal, provenance = _refresh_live_signal(start, require_write=refresh)
+        if provenance["type"] == "LIVE":
+            _live_cache = (start, time.monotonic(), signal, provenance)
+        return signal, provenance
 
+
+def _refresh_live_signal(start: datetime, *, require_write: bool) -> tuple[CarbonSignal, dict]:
+    end = start + SLOT_COUNT * SLOT
     url = live_neso_url(start)
+    fetched_at = datetime.now(timezone.utc).isoformat()
     try:
         rows = _fetch_neso_rows(url)
         points = _parse_neso_rows(rows, start)
-        fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         signal = CarbonSignal(start=start, end=end, resolution_minutes=30, points=points, source=LIVE_SOURCE)
-        provenance = {
-            "type": "LIVE",
-            "label": LIVE_SOURCE,
-            "url": url,
-            "fetched_at": fetched_at,
-            "window_start": start.isoformat(),
-            "window_end": end.isoformat(),
-        }
-        try:
-            _persist_live_snapshot(
-                LIVE_CSV,
-                points,
-                {
-                    "source": LIVE_SOURCE,
-                    "url": url,
-                    "start": start.isoformat(),
-                    "fetched_at": fetched_at,
-                },
-            )
-        except OSError:
-            pass
-        with _live_cache_lock:
-            _live_cache = (start, time.monotonic(), signal, provenance)
-        return signal, provenance
-    except (OSError, URLError, TimeoutError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+    except (OSError, IncompleteRead, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         cached = _load_verified_cached_snapshot(LIVE_CSV)
         if cached is not None:
             return cached
         raise ProviderNotAvailable(
             f"Live NESO carbon intensity could not be fetched and no verified real snapshot is available ({exc})."
         ) from exc
+
+    try:
+        saved = _persist_snapshot(
+            LIVE_CSV,
+            points,
+            {"source": LIVE_SOURCE, "url": url, "start": start.isoformat(), "fetched_at": fetched_at},
+        )
+        if require_write and not saved:
+            cached = _load_verified_cached_snapshot(LIVE_CSV)
+            if cached is not None:
+                return cached
+            raise ProviderNotAvailable("A newer live snapshot exists but could not be verified.")
+    except OSError:
+        if require_write:
+            raise
+    provenance = {
+        "type": "LIVE",
+        "label": LIVE_SOURCE,
+        "url": url,
+        "fetched_at": fetched_at,
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+    }
+    return signal, provenance
 
 
 def replay_request(

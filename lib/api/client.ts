@@ -8,14 +8,12 @@ import type {
   ExecutionState,
   FeederReplay,
   FeederScenario,
-  HealthResponse,
   LoadSpec,
   PoolStats,
   ScheduleEventResult,
   ScheduleOverrideBody,
   ScheduleOverrideResult,
   ScheduleHistory,
-  ScheduleRequest,
   ValidateResponse,
 } from "./types";
 
@@ -140,10 +138,6 @@ async function getJson<T>(path: string): Promise<T> {
   return read<T>(res);
 }
 
-export async function getHealth(): Promise<HealthResponse> {
-  return getJson<HealthResponse>("/api/v1/health");
-}
-
 export function getFeederReplay(
   scenario: FeederScenario,
   fairness: "AVG" | "MAX",
@@ -195,13 +189,6 @@ export async function waitForBackend(opts: {
     await new Promise((r) => setTimeout(r, 2_000));
   }
   return false;
-}
-
-/** Real scheduling: ASAP / GREEDY / CPSAT. Returns the backend
- *  SchedulerResult payload (status FEASIBLE/OPTIMAL or honest INFEASIBLE).
- *  Throws with status 400/422/503 on bad input or unavailable providers. */
-export async function scheduleJobs(body: ScheduleRequest): Promise<Record<string, unknown>> {
-  return postJson<Record<string, unknown>>("/api/v1/schedule", body);
 }
 
 export async function getCarbonSignal(params: {
@@ -436,14 +423,4 @@ export async function tickSchedule(
 /** Phase 6: multi-user coordination. Thin call; the engine lives server-side. */
 export async function coordinateBuilding(body: Record<string, unknown>): Promise<CoordinationResult> {
   return postJson<CoordinationResult>("/api/v1/coordination/schedule", body);
-}
-
-/** Phase 6: independent vs coordinated on the same input, both real runs. */
-export async function compareCoordination(
-  body: Record<string, unknown>
-): Promise<{ independent: CoordinationResult; coordinated: CoordinationResult }> {
-  return postJson<{ independent: CoordinationResult; coordinated: CoordinationResult }>(
-    "/api/v1/coordination/compare",
-    body
-  );
 }

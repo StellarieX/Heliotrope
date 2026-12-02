@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 
 import math
 
+from ..responses import error_response as _err
 from ...domain.coordination import CoordinationMode, CoordinationRequest
 from ...domain.execution import (
     ExecutionConfig,
@@ -64,13 +65,6 @@ meters = InMemoryMeterProvider()
 
 
 # --- helpers --------------------------------------------------------------
-
-
-def _err(detail: str, code: str, status: int) -> JSONResponse:
-    return JSONResponse(
-        status_code=status,
-        content={"detail": detail, "code": code, "message": detail},
-    )
 
 
 def _no_feasible_plan(

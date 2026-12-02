@@ -1,32 +1,30 @@
 # Heliotrope Backend
 
-FastAPI service: scheduling (ASAP/greedy/CP-SAT), carbon signals, forecasting,
-load classification and validation, shared-feeder coordination, and account
-execution. The public replay runs a fixed charging workload without credentials.
-Account schedules use Supabase Auth and PostgreSQL. [Architecture](../docs/ARCHITECTURE.md)
+FastAPI turns appliance requirements, deadlines and carbon readings into schedules. The shared-feeder replay compares six simulated chargers. Household execution adds persistent plans, meter readings and user overrides. [Architecture](../docs/ARCHITECTURE.md)
 
-## Run
+## Run locally
 
-```bash
-python -m venv .venv
-.venv/Scripts/python -m pip install -e ".[dev]"   # from backend/
-.venv/Scripts/python -m uvicorn app.main:app --port 8000
+From the repository root, activate a Python 3.11 environment and run:
+
+```sh
+python -m pip install -r backend/requirements.lock -e "./backend[dev]"
+python -m uvicorn app.main:app --app-dir backend --port 8000
 ```
 
-Docs: `http://localhost:8000/docs`.
+FastAPI serves interactive endpoint schemas at `http://localhost:8000/docs`. [Setup and sign-in](../docs/SETUP.md)
 
 ## Config
 
-All from environment (`app/core/config.py:1`):
+The service reads its configuration from process environment variables. [Configuration source](app/core/config.py)
 
 | Variable | Default | Notes |
 |---|---|---|
 | `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` | unset | Supabase project URL and publishable key |
 | `SUPABASE_SECRET_KEY` / `DATABASE_URL` | unset | Server-only Auth admin key and PostgreSQL connection |
 | `HELIOTROPE_ENV` | `development` | `production` disables the loopback dev CORS rule |
-| `PORT` | `8000` | non-integer values fail fast at import |
+| `PORT` | `8000` | Listening port used by the container entry point and health check |
 | `LOG_LEVEL` | `info` | |
-| `CORS_ALLOW_ORIGINS` | empty | comma-separated, slashes stripped; `"*"` gets credential-less middleware; Vercel hosts auto-trusted |
+| `CORS_ALLOW_ORIGINS` | empty | comma-separated, slashes stripped; `"*"` gets credential-less middleware; deployment hosts explicitly supplied by Vercel environment variables are added |
 | `CARBON_PROVIDER` | `synthetic` | `weather` = live PROXY from Open-Meteo solar/wind (keyless; `CARBON_LAT/LON`); `synthetic` is a fixed test curve |
 | `CARBON_CSV_PATH` | empty | required for csv provider (regular file, ≤5MB / ≤100k rows, finite values) |
 | `CARBON_MAX_RANGE_DAYS` / `CARBON_CACHE_TTL_S` / `CARBON_SYNTHETIC_SEED` | `7` / `300` / `7` | tuning |
@@ -34,62 +32,18 @@ All from environment (`app/core/config.py:1`):
 | `DEFAULT_LOAD_TIMEZONE` | `UTC` | naive datetimes in load normalization map to UTC with a warning |
 | `JEV_API_KEY` (or `TYPESAFE_API_KEY`) / `ELECTRICITY_MAPS_API_KEY` / `ELECTRICITY_MAPS_ZONE` | unset / unset / `US-CAL-CISO` | reserved, never sent to the browser; the Jev key goes only to `api.typesafe.ai` |
 
-## Endpoints
+## Execution lifecycle
 
-Endpoints under `/api/v1` include:
+A client advances a schedule by calling `POST /api/v1/schedules/{id}/tick`. A tick updates overdue jobs. Under the periodic or hybrid policy it can trigger a replan once the configured interval has elapsed. The manual policy leaves the replan decision to the user.
 
-- `GET /health`
-- `DELETE /account` (authenticated; 204 on success)
-- `GET /schedules/active` (authenticated)
-- `GET /carbon`, `POST /carbon/forecast`, `/carbon/forecast/evaluate`, `/carbon/forecast/backtest`
-- `POST /loads/classify`, `POST /loads/validate`
-- `POST /schedule`, `POST /schedule/compare`
-- `POST /coordination/schedule`, `POST /coordination/compare`
-- `GET /coordination/replay` (public, stateless comparison, Hour-2 minimum-charge readiness, ToD INR cost, and missed-start replay)
-- `POST /schedules/plan`, `POST /schedules/plan-coordinated`,
-  `GET /schedules/{id}/state`, `GET /schedules/{id}/history`,
-  `POST /schedules/{id}/events`, `POST /schedules/{id}/replan`,
-  `POST /schedules/{id}/tick`, `POST /schedules/{id}/telemetry`,
-  `POST /schedules/{id}/override`, `POST /simulation/{id}/advance`
+Meter integrations send readings to `POST /api/v1/schedules/{id}/telemetry`. The backend applies delivered energy to the job and records start or completion events. The state response identifies jobs with measured telemetry. The simulation endpoint supplies a separate way to exercise these transitions.
 
-Time-driven scheduling: no in-process cron. A client daemon calls
-`POST /schedules/{id}/tick {now}` every N minutes; the tick records
-`CLOCK_ADVANCED`, marks overdue starts `MISSED`, and auto-replans via the
-same replan path with reason `PERIODIC` when the policy is
-`PERIODIC`/`HYBRID` and `reoptimization_interval_minutes` has elapsed since
-`last_replan_at` (else the current version's `created_at`). `MANUAL` never
-auto-replans.
-
-Real telemetry: `POST /schedules/{id}/telemetry {job_id, timestamp?,
-energy_kwh? (≥0), power_kw? (≥0)}` ingests validated meter readings
-(`app/services/meter_provider.py:1`) alongside the deterministic simulator
-(`SIMULATED`). Readings reuse the event path (`JOB_STARTED`/`JOB_COMPLETED`
-+ `energy_delivered_kwh`); jobs with measured data report `source:
-"MEASURED"` in state, others `"SIMULATED"`. No MQTT/OCPP/Modbus driver is
-bundled yet — drivers push through this endpoint.
-
-Execution and account endpoints require a verified Supabase bearer token and scope data to its owner. CORS restricts browser origins and does not provide authentication. Invalid bodies return 422 with `code:
-invalid_request` (`app/main.py:56`); all errors carry `{detail, code,
-message}`. Naive datetimes are 422; `resolution_minutes` must be one of
-5/15/30/60; `coverage` is in (0,1).
-
-Time-varying shared capacity: `SharedResource.capacity_profile_kw` (per-slot
-kW, length == horizon slots) overrides the scalar `capacity_kw` per slot; the
-scalar remains the default. Enforced as a hard per-slot constraint in the
-coordinated CP-SAT model, the validator, and the simulator's capacity check;
-a length mismatch is 422 `invalid_request`. The replan body accepts the same
-`capacity_profile_kw` (scalar-only replan clears a previous profile).
-
-See the API reference for the request and response fields. [API](../docs/API.md)
+Execution requests carry a Supabase bearer token. PostgreSQL stores schedule versions and history under the verified owner. A plan can use a single capacity limit or one limit per slot. The API rejects capacity profiles whose length differs from the planning horizon. [Requests and responses](../docs/API.md)
 
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest tests -q   # from backend/
+python -m pytest backend/tests -q   # from the repository root
 ```
 
 Database-backed account tests and the separate end-to-end suite are documented in the repository test guide. [Test infrastructure](../docs/TEST_INFRA.md)
-
-## Storage
-
-Execution records are stored in PostgreSQL, scoped to the authenticated user. See `../docs/DEPLOYMENT.md` for setup and legacy import.

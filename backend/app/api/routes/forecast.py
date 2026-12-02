@@ -24,6 +24,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
+from ..responses import error_response
 from ...services.forecast_backtest import BacktestConfig
 from ...services.forecast_service import ForecastService, ForecastServiceError
 from ...services.forecasting import ForecastError
@@ -33,11 +34,7 @@ service = ForecastService()
 
 
 def _error(exc: Exception, status: int, code: str) -> JSONResponse:
-    detail = str(exc)
-    return JSONResponse(
-        status_code=status,
-        content={"detail": detail, "code": code, "message": detail},
-    )
+    return error_response(str(exc), code, status)
 
 
 def _parsed(value: str, field: str) -> datetime:

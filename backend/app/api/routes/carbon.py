@@ -10,6 +10,7 @@ from datetime import datetime
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from ..responses import error_response as _err
 from ...domain.carbon import CarbonQuery
 from ...services.carbon_service import CarbonBadRequest, CarbonService, CarbonUnavailable
 
@@ -26,12 +27,6 @@ def get_carbon(
     # Provider names are validated in one place (CARBON_PROVIDER_NAMES in
     # domain.carbon); an omitted provider uses CARBON_PROVIDER via
     # `CarbonService.default()`.
-    def _err(detail: str, code: str, status: int) -> JSONResponse:
-        return JSONResponse(
-            status_code=status,
-            content={"detail": detail, "code": code, "message": detail},
-        )
-
     def _coerce(value: str) -> str:
         # Accept a trailing "Z" (UTC) which fromisoformat does not parse.
         v = value.strip()

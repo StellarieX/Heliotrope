@@ -6,7 +6,11 @@ Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` on the
 
 For the Vercel same-origin rewrite, set `BACKEND_URL` and leave `NEXT_PUBLIC_BACKEND_URL` unset. Configure exact CORS origins if calling the backend cross-origin. Render's Blueprint lists required backend variables.
 
-The shared feeder replay fetches live NESO `fw24h` carbon intensity (`source=live`, cached with a SHA-256 sidecar at `data/feeder-grid-live.csv` + `.meta.json`) and optionally replays the audited December 1, 2026 snapshot (`source=audited`, loaded from `data/feeder-grid.csv` + `.meta.json` relative to the backend runtime root `/srv` in the Docker image). Run `python backend/scripts/fetch_feeder_grid.py --source all` before booting offline or audited containers; both modes return HTTP `503` when no verified real dataset is available and operate independently of `CARBON_PROVIDER`. [Grid data sources and snapshot setup](FEEDER_REPLAY.md#live-and-audited-grid-data-offline-cache-and-tod-tariff-provenance)
+## Feeder snapshots in Docker
+
+The backend uses `/srv/data` inside the container. Live mode writes its most recent NESO window there. A replacement container needs a fresh fetch or a retained live snapshot to serve that mode during an outage. Audited mode reads a separate CSV and sidecar for December 1, 2026. Back up the data directory as a unit so the CSVs and verification sidecars stay together.
+
+Run `docker build -f backend/Dockerfile -t heliotrope-backend .` from the repository root. The image build needs network access to fetch the audited window, and NESO must provide actual readings for all twelve slots. For a local installation, prepare the reference window from the repository root with `python backend/scripts/fetch_feeder_grid.py --source audited`. [Grid sources and tariff](FEEDER_REPLAY.md)
 
 ## Importing historical data
 

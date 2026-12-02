@@ -152,22 +152,6 @@ export interface ClassifyRequest {
   job_type?: JobType;
 }
 
-export interface ScheduleRequest {
-  jobs: LoadSpec[];
-  capacity_kw: number;
-  scheduler: "ASAP" | "GREEDY" | "CPSAT";
-  objective?: Record<string, number>;
-  solver_config?: Record<string, number | string>;
-  carbon_provider?: string;
-  explain?: boolean;
-}
-
-export interface HealthResponse {
-  status: string;
-  service: string;
-  env: string;
-}
-
 export interface ExecutionJobState {
   job_id: string;
   participant_id: string;
@@ -390,6 +374,7 @@ export interface FeederReplay {
     fetched_at: string | null;
     window_start: string;
     window_end: string;
+    forecast_status?: "unknown";
   };
   tariff: FeederTariffInfo;
   slots: Array<{

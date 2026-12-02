@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field, field_validator
 import math
 from datetime import datetime, timezone
 
+from ..responses import error_response as _err
 from ...core.feasibility import FeasibilityReport, is_thermal_profile_feasible, validate_load
 from ...domain.loads import Assumption, LoadSemantics, LoadSpec
 from ...services.classification import Classification
@@ -35,13 +36,6 @@ from ...services.load_normalizer import LoadRequest
 from ...services.prioritization import PriorityRequest, prioritize
 
 router = APIRouter()
-
-
-def _err(detail: str, code: str, status: int) -> JSONResponse:
-    return JSONResponse(
-        status_code=status,
-        content={"detail": detail, "code": code, "message": detail},
-    )
 
 
 class ClassifyResponse(BaseModel):

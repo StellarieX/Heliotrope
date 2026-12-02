@@ -1,6 +1,6 @@
 # Contributing
 
-Use Node 24 and Python 3.11. The shared feeder replay is the quickest way to start working on scheduling and coordination. Configure a local Supabase project for changes that touch authentication, profiles, or persisted execution. [Local setup](docs/SETUP.md)
+Use Node 24 and Python 3.11. Use the public replay API to exercise scheduling and coordination without setting up an account. Configure a local Supabase project for changes that touch authentication, profiles, or persisted execution. [Local setup](docs/SETUP.md)
 
 ## Project conventions
 

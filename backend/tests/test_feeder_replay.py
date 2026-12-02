@@ -1,14 +1,17 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
+from http.client import IncompleteRead
 import json
 from urllib.error import URLError
 
 from fastapi.testclient import TestClient
 import pytest
 
+from app.domain.carbon import Quality
 from app.domain.coordination import FairnessMode
 from app.main import app
-from app.services import feeder_readiness, feeder_replay
+from app.services import feeder_readiness, feeder_replay, feeder_snapshot
 
 # Recorded NESO Great Britain half-hourly payloads (2026-12-01).
 RECORDED_NESO_DEC1_00Z = [
@@ -302,9 +305,10 @@ def test_network_failure_falls_back_to_verified_cached_snapshot_else_503(client,
     assert tampered_resp.status_code == 503
     assert tampered_resp.json()["code"] == "provider_unavailable"
 
-    # 4. Remove CSV entirely while offline: must return HTTP 503, never synthetic.
+    # 4. Restore the sidecar and remove only the CSV. A digest alone is insufficient.
+    meta["sha256"] = hashlib.sha256(feeder_replay.LIVE_CSV.read_bytes()).hexdigest()
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
     feeder_replay.LIVE_CSV.unlink()
-    meta_path.unlink()
     feeder_replay.clear_replay_cache()
     offline_resp = client.get("/api/v1/coordination/replay")
     assert offline_resp.status_code == 503
@@ -341,3 +345,156 @@ def test_audited_source_requires_verified_sha256_else_503(client, monkeypatch):
     tampered = client.get("/api/v1/coordination/replay?source=audited")
     assert tampered.status_code == 503
     assert tampered.json()["code"] == "provider_unavailable"
+
+
+def test_truncated_upstream_preserves_mixed_point_classification(client, monkeypatch):
+    rows = [dict(row) for row in RECORDED_NESO_DEC1_16Z_FW24H]
+    rows[1]["intensity"] = {"actual": 121, "forecast": 128}
+    _mock_live(monkeypatch, rows, DEC1_16Z_START)
+    live, provenance = feeder_replay.replay_signal()
+    assert live.points[0].quality == Quality.MEASURED
+    assert live.points[1].quality == Quality.ESTIMATED
+
+    def truncated(_url):
+        raise IncompleteRead(b'{"data": [', 24)
+
+    monkeypatch.setattr(feeder_replay, "_fetch_neso_rows", truncated)
+    feeder_replay.clear_replay_cache()
+    cached, cached_provenance = feeder_replay.replay_signal()
+    assert cached_provenance["type"] == "CACHED"
+    assert cached_provenance["fetched_at"] == provenance["fetched_at"]
+    assert [(p.gco2_per_kwh, p.is_forecast, p.quality) for p in cached.points] == [
+        (p.gco2_per_kwh, p.is_forecast, p.quality) for p in live.points
+    ]
+    feeder_replay.LIVE_CSV.write_bytes(feeder_replay.LIVE_CSV.read_bytes() + b"\n")
+    assert client.get("/api/v1/coordination/replay").status_code == 503
+
+
+@pytest.mark.parametrize("bad_metadata", [b"\xff", b"[]", b'{"start": null}', b'{"start": "9999-12-31T23:30:00Z"}', b'{"fetched_at": "bad"}'])
+def test_invalid_snapshot_metadata_is_unavailable(client, monkeypatch, bad_metadata):
+    feeder_replay.replay_signal()
+    meta_path = feeder_replay.live_meta_path(feeder_replay.LIVE_CSV)
+    if bad_metadata.startswith(b"{"):
+        original = json.loads(meta_path.read_bytes())
+        bad_metadata = json.dumps({**original, **json.loads(bad_metadata)}).encode()
+    meta_path.write_bytes(bad_metadata)
+
+    def unavailable(_url):
+        raise URLError("offline")
+
+    monkeypatch.setattr(feeder_replay, "_fetch_neso_rows", unavailable)
+    feeder_replay.clear_replay_cache()
+    response = client.get("/api/v1/coordination/replay")
+    assert response.status_code == 503
+    assert response.json()["code"] == "provider_unavailable"
+
+
+def test_audited_fetch_refuses_forecasts_and_preserves_existing_snapshot(client, monkeypatch):
+    path = feeder_replay.AUDITED_CSV
+    feeder_replay.fetch_audited_snapshot(path)
+    original = path.read_bytes()
+    rows = [dict(row) for row in RECORDED_NESO_DEC1_00Z]
+    rows[0]["intensity"] = {"actual": None, "forecast": 69}
+    monkeypatch.setattr(feeder_replay, "_fetch_neso_rows", lambda _url: rows)
+    with pytest.raises(ValueError, match="missing actual intensity for slot"):
+        feeder_replay.fetch_audited_snapshot(path)
+    assert path.read_bytes() == original
+    assert client.get("/api/v1/coordination/replay?source=audited").status_code == 200
+
+
+def test_legacy_live_snapshot_has_unknown_forecast_status(client, monkeypatch):
+    original, original_provenance = feeder_replay.replay_signal()
+    for path in (feeder_replay.LIVE_CSV, feeder_replay.AUDITED_CSV):
+        data = "timestamp,carbon_intensity_gco2_per_kwh\n" + "".join(
+            f"{p.time.isoformat()},{p.gco2_per_kwh}\n" for p in original.points
+        )
+        path.write_text(data, encoding="utf-8")
+        feeder_replay.live_meta_path(path).write_text(json.dumps({
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "start": original_provenance["window_start"],
+            "fetched_at": original_provenance["fetched_at"],
+        }), encoding="utf-8")
+
+    def unavailable(_url):
+        raise URLError("offline")
+
+    monkeypatch.setattr(feeder_replay, "_fetch_neso_rows", unavailable)
+    feeder_replay.clear_replay_cache()
+    cached, provenance = feeder_replay.replay_signal()
+    assert provenance["forecast_status"] == "unknown"
+    assert provenance["fetched_at"] == original_provenance["fetched_at"]
+    assert [p.gco2_per_kwh for p in cached.points] == [p.gco2_per_kwh for p in original.points]
+    assert all(p.quality == Quality.ESTIMATED and p.is_forecast for p in cached.points)
+    assert client.get("/api/v1/coordination/replay?source=audited").status_code == 503
+
+
+def test_interrupted_publication_restores_previous_point_bytes(client, monkeypatch):
+    _, previous = feeder_replay.replay_signal()
+    path = feeder_replay.LIVE_CSV
+    previous_csv = path.read_bytes()
+    _mock_live(monkeypatch, RECORDED_NESO_DEC1_16Z_FW24H, DEC1_16Z_START)
+    real_write = feeder_snapshot._atomic_write
+
+    def interrupt_before_sidecar(path_to_write, data):
+        if path_to_write == feeder_snapshot.live_meta_path(path):
+            raise OSError("simulated interruption")
+        real_write(path_to_write, data)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(feeder_snapshot, "_atomic_write", interrupt_before_sidecar)
+        with pytest.raises(OSError, match="simulated interruption"):
+            feeder_replay.replay_signal(refresh=True)
+
+    new_csv = path.read_bytes()
+    assert new_csv != previous_csv
+    cached, cached_provenance = feeder_replay._load_verified_cached_snapshot(path)
+    assert cached.start == DEC1_00Z_START
+    assert cached_provenance["fetched_at"] == previous["fetched_at"]
+
+    path.write_bytes(new_csv + b"\n")
+    assert feeder_replay._load_verified_cached_snapshot(path) is None
+    path.unlink()
+    assert feeder_replay._load_verified_cached_snapshot(path) is None
+    path.write_bytes(new_csv)
+    fresh, _ = feeder_replay.replay_signal(refresh=True)
+    assert fresh.start == DEC1_16Z_START
+    assert feeder_replay._load_verified_cached_snapshot(path)[0].start == fresh.start
+    assert not feeder_snapshot._journal_path(path).exists()
+
+
+def test_verified_csv_is_parsed_from_the_hashed_bytes(client, monkeypatch):
+    live, _ = feeder_replay.replay_signal()
+    read_snapshot = feeder_replay.read_snapshot
+
+    def replace_after_verification(path):
+        verified = read_snapshot(path)
+        path.write_bytes(b"unverified replacement bytes")
+        return verified
+
+    monkeypatch.setattr(feeder_replay, "read_snapshot", replace_after_verification)
+    cached, _ = feeder_replay._load_verified_cached_snapshot(feeder_replay.LIVE_CSV)
+    assert [p.gco2_per_kwh for p in cached.points] == [p.gco2_per_kwh for p in live.points]
+
+
+def test_concurrent_publications_keep_newest_window_and_matching_digest(client):
+    path = feeder_replay.LIVE_CSV
+    fetched_at = datetime.now(timezone.utc).isoformat()
+
+    def publish(rows, start):
+        points = feeder_replay._parse_neso_rows(rows, start)
+        return feeder_replay._persist_snapshot(path, points, {
+            "start": start.isoformat(),
+            "url": feeder_replay.live_neso_url(start),
+            "fetched_at": fetched_at,
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        newest = workers.submit(publish, RECORDED_NESO_DEC1_16Z_FW24H, DEC1_16Z_START)
+        older = workers.submit(publish, RECORDED_NESO_DEC1_00Z, DEC1_00Z_START)
+        assert newest.result()
+        older.result()
+
+    cached, _ = feeder_replay._load_verified_cached_snapshot(path)
+    assert cached.start == DEC1_16Z_START
+    assert cached.points[0].gco2_per_kwh == 128
+    assert cached.points[0].is_forecast

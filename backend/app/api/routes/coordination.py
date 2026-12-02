@@ -9,6 +9,7 @@ comes from the coordinator's accounting over real optimizer output.
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from ..responses import error_response as _err
 from ...domain.coordination import CoordinationRequest, FairnessMode
 from ...services.carbon_provider import ProviderNotAvailable
 from ...services.carbon_service import CarbonBadRequest, CarbonService, CarbonUnavailable
@@ -37,13 +38,6 @@ def feeder_replay(
             "provider_unavailable",
             503,
         )
-
-
-def _err(detail: str, code: str, status: int) -> JSONResponse:
-    return JSONResponse(
-        status_code=status,
-        content={"detail": detail, "code": code, "message": detail},
-    )
 
 
 def _parse_aware_iso(value: str, field: str):

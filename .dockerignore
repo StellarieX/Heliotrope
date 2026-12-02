@@ -5,5 +5,7 @@
 !backend/requirements.lock
 !backend/app/
 !backend/app/**
+!backend/scripts/
+!backend/scripts/**
 **/__pycache__/
 **/*.pyc

@@ -37,6 +37,7 @@ from ..domain.scheduling import (
     BaselineProfile,
     ObjectiveWeights,
     SchedulerInput,
+    SchedulerResult,
     ScheduleStatus,
 )
 from .carbon_accounting import CarbonAccountingService, Placement
@@ -76,7 +77,7 @@ class MultiUserCoordinator:
         if request.coordination_mode is CoordinationMode.INDEPENDENT:
             result = self._run_independent(request, merged, by_participant, solver_time_limit)
         else:
-            result, _solved, _placement = self._run_coordinated_detailed(
+            result, _ = self._run_coordinated(
                 request, merged, by_participant, solver_time_limit
             )
 
@@ -98,7 +99,7 @@ class MultiUserCoordinator:
         self._validate_request(request)
         merged = self._merged_input(request, signal, horizon)
         by_participant = self._split_inputs(request, merged)
-        result, solved, _placement = self._run_coordinated_detailed(
+        result, solved = self._run_coordinated(
             request, merged, by_participant, solver_time_limit
         )
         result.metrics.solve_time_ms = int((time.perf_counter() - started) * 1000)
@@ -322,7 +323,7 @@ class MultiUserCoordinator:
         merged: SchedulerInput,
         by_participant: dict[str, SchedulerInput],
         solver_time_limit: float | None,
-    ) -> CoordinationResult:
+    ) -> tuple[CoordinationResult, SchedulerResult | None]:
         from ..domain.scheduling import SchedulerConfig
 
         preferred, pref_warnings = self._preferred_starts_checked(merged)
@@ -353,7 +354,7 @@ class MultiUserCoordinator:
         )
         result = engine.schedule(merged)
         if result.status not in (ScheduleStatus.FEASIBLE, ScheduleStatus.OPTIMAL):
-            return self._infeasible_result(request, merged, by_participant, result)
+            return self._infeasible_result(request, merged, by_participant, result), None
         placement = Placement(slot_count=merged.horizon.slot_count)
         for scheduled in result.schedule:
             for alloc in scheduled.allocations:
@@ -368,22 +369,7 @@ class MultiUserCoordinator:
                 extra_warnings=pref_warnings,
             ),
             result,
-            placement,
         )
-
-    def _run_coordinated_detailed(
-        self,
-        request: CoordinationRequest,
-        merged: SchedulerInput,
-        by_participant: dict[str, SchedulerInput],
-        solver_time_limit: float | None,
-    ):
-        """Same as _run_coordinated but also returns the slot-level result and
-        placement, so execution tracking follows the exact produced schedule."""
-        out = self._run_coordinated(request, merged, by_participant, solver_time_limit)
-        if isinstance(out, tuple):
-            return out
-        return out, None, None
 
     def _placements_by_participant(
         self, merged: SchedulerInput, placement: Placement

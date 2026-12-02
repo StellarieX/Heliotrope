@@ -13,6 +13,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from ..responses import error_response as _err
 from ...core import config
 from ...services.load_pool import compute_pool_stats
 from ...utils.time import ALLOWED_RESOLUTIONS, floor_to_resolution, to_utc
@@ -50,13 +51,6 @@ class PoolStatsResponse(BaseModel):
     peak_to_average: Optional[float]
     slots: list[PoolSlotOut]
     pool: PoolConfigOut
-
-
-def _err(detail: str, code: str, status: int) -> JSONResponse:
-    return JSONResponse(
-        status_code=status,
-        content={"detail": detail, "code": code, "message": detail},
-    )
 
 
 @router.get("/pool/stats")

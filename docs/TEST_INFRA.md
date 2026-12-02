@@ -2,7 +2,7 @@
 
 ## Frontend and backend
 
-Run these checks separately from the repository root after installing the dependencies. [Local setup](SETUP.md)
+Run each command separately from the repository root after installing the dependencies. The backend suite covers service and API behavior. The end-to-end suite exercises the scheduling workflows across those boundaries. Leave `HELIOTROPE_E2E_BASE_URL` unset for an in-process run. [Local setup](SETUP.md)
 
 ```sh
 npm run lint
@@ -14,7 +14,9 @@ python -m pytest tests/e2e -q -m 'not live'
 
 ## Shared feeder replay
 
-`python -m pytest backend/tests/test_feeder_replay.py -q` checks the four-strategy comparison, matched charging-energy CO₂ and MPERC ToD INR accounting, minimax fairness bounds, per-bay `<= 8 kW` non-overlap between `floor` and `flex` stages, Hour-2 unplug trajectories and readiness costs across all six bays, atomic contiguity and guaranteed missed-start recovery, deadline relaxation diagnostics, live NESO mock fetch / verified cached fallback / 503 failure behavior, and SHA-256-verified audited Dec 1 mode (`source=audited`). It uses recorded NESO fixtures without requiring an account or a database. Browser checks cover navigation, switching grid data (`live` vs `audited`), readiness, and solver fairness controls, Hour-2 bay unplug selection, missed-start recovery and reload, signed negative/positive delta formatting, the short-deadline diagnostic, and 375 px mobile layout without horizontal overflow. [Reference workload and results](FEEDER_REPLAY.md)
+Run `python -m pytest backend/tests/test_feeder_replay.py -q` for a focused check. The suite uses recorded grid readings and temporary snapshots. It exercises the offline and audited data paths, feeder capacity, per-bay charge limits, early departures, missed starts and short deadlines.
+
+For a browser smoke test, sign in, switch between live and audited data, and inspect a bay at hour two. Simulate a missed start, reload the page, then switch to the short deadline. At a narrow viewport, verify that the readings table scrolls within the page. These are manual checks outside the CI workflow. [Replay controls](FEEDER_REPLAY.md)
 
 ## Database and account integration
 

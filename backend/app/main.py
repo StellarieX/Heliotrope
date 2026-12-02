@@ -4,6 +4,10 @@ POST /api/v1/schedule runs the real engines (ASAP/Greedy/CP-SAT); classification
 and feasibility are pure physical reasoning and are live.
 """
 
+from importlib.metadata import version
+from pathlib import Path
+import tomllib
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,7 +18,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .api.routes import account, carbon, coordination, execution, forecast, health, loads, pool, schedule
 from .core import config
 
-app = FastAPI(title="Heliotrope Backend", version="0.4.0")
+_project_file = Path(__file__).resolve().parents[1] / "pyproject.toml"
+try:
+    with _project_file.open("rb") as project_file:
+        _version = tomllib.load(project_file)["project"]["version"]
+except FileNotFoundError:
+    _version = version("heliotrope-backend")
+
+app = FastAPI(title="Heliotrope Backend", version=_version)
 
 # The frontend runs on a different origin (Next.js on :3000, this API on :8000).
 # Without CORS every browser fetch() fails while curl keeps working, which makes

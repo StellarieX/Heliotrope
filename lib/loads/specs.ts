@@ -33,11 +33,6 @@ const INTERRUPTIBLE_RE = /\bev\b|charg|pump|motor|borewell|tank|battery/i;
 
 const SLOT_MS = 15 * 60 * 1000;
 
-/** The 15-minute slot boundary at or before `d` (the planner's grid). */
-export function floorToSlot(d = new Date()): Date {
-  return new Date(Math.floor(d.getTime() / SLOT_MS) * SLOT_MS);
-}
-
 /** The next 15-minute slot boundary at or after `d`: a plan must never start in a slot that has already begun. */
 export function nextSlot(d = new Date()): Date {
   return new Date(Math.ceil(d.getTime() / SLOT_MS) * SLOT_MS);
