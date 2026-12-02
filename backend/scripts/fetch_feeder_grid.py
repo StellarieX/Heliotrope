@@ -1,12 +1,14 @@
-"""Fetch and persist real NESO grid snapshots for the shared-feeder coordinator."""
+"""Fetch and persist real grid snapshots for the shared-feeder coordinator."""
 
 import argparse
-from typing import Literal
 
+from app.services.carbon_provider import ProviderNotAvailable
 from app.services.feeder_replay import (
     AUDITED_CSV,
+    INDIA_CSV,
     LIVE_CSV,
     fetch_audited_snapshot,
+    fetch_india_snapshot,
     live_meta_path,
     replay_signal,
 )
@@ -16,13 +18,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--source",
-        choices=("live", "audited", "all"),
+        choices=("live", "audited", "india", "all"),
         default="all",
-        help="Which verified NESO dataset to fetch and persist (default: all).",
+        help="Which verified grid dataset to fetch and persist (default: all).",
     )
-    args = parser.parse_args()
-    target: Literal["live", "audited", "all"] = args.source
+    target = parser.parse_args().source
 
+    if target in ("india", "all"):
+        try:
+            signal, provenance = fetch_india_snapshot(INDIA_CSV)
+        except (ProviderNotAvailable, OSError) as exc:
+            parser.exit(1, f"{exc}\n")
+        print(
+            f"Verified {len(signal.points)} Electricity Maps IN-WE slots ({provenance['window_start']} to "
+            f"{provenance['window_end']}) at {INDIA_CSV} (meta: {live_meta_path(INDIA_CSV)})"
+        )
     if target in ("live", "all"):
         signal, provenance = replay_signal(source="live", refresh=True)
         action = "Saved" if provenance["type"] == "LIVE" else "Using cached"

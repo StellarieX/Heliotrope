@@ -1,4 +1,4 @@
-"""Bounded feeder scenarios using live NESO grid data and receding-horizon recovery."""
+"""Bounded feeder scenarios using verified grid data and receding-horizon recovery."""
 
 import csv
 from datetime import datetime, timedelta, timezone
@@ -7,11 +7,14 @@ from http.client import IncompleteRead
 from io import StringIO
 import json
 import math
+from os import environ
 from pathlib import Path
 import threading
 import time
 from typing import Literal
 from urllib.request import Request, urlopen
+
+import httpx
 
 from ..domain.carbon import CarbonPoint, CarbonSignal, Quality, SignalType
 from ..domain.coordination import (
@@ -30,12 +33,13 @@ from .feeder_readiness import (
     compare_early_departure,
 )
 from .feeder_snapshot import live_meta_path, publish_snapshot, read_snapshot
+from .providers.csv_provider import CSVConfig, CSVProvider
 from .receding import RecedingHorizon, RemainingInfeasible, freeze_commitment
 from .schedulers.asap import ASAPScheduler
 
 
 ReplayCase = Literal["shared-feeder", "short-deadline"]
-GridSource = Literal["live", "audited"]
+GridSource = Literal["live", "audited", "india"]
 CAPACITY_KW = 20
 BASELINE_KW = 2
 SLOT = timedelta(minutes=30)
@@ -49,6 +53,13 @@ AUDITED_START = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
 AUDITED_URL = f"{NESO_API_BASE}/date/{AUDITED_DATE}"
 LIVE_CSV = Path(__file__).resolve().parents[2] / "data" / "feeder-grid-live.csv"
 AUDITED_CSV = Path(__file__).resolve().parents[2] / "data" / "feeder-grid.csv"
+INDIA_CSV = AUDITED_CSV.with_name("feeder-grid-in-we.csv")
+INDIA_ZONE = "IN-WE"
+INDIA_SOURCE = "Electricity Maps, India Western Grid (IN-WE)"
+INDIA_URL = f"https://app.electricitymaps.com/zone/{INDIA_ZONE}"
+INDIA_HISTORY_URL = f"https://api.electricitymaps.com/v3/carbon-intensity/history?zone={INDIA_ZONE}"
+INDIA_GRANULARITY_MINUTES = {"hourly": 60, "30_minutes": 30, "15_minutes": 15}
+INDIA_CSV_COLUMNS = ("timestamp", "carbon_intensity_gco2_per_kwh", "is_estimated")
 LIVE_CACHE_TTL_SECONDS = 600
 FEASIBLE = (ScheduleStatus.OPTIMAL, ScheduleStatus.FEASIBLE)
 COORDINATOR = MultiUserCoordinator()
@@ -253,6 +264,170 @@ def fetch_audited_snapshot(csv_path: Path = AUDITED_CSV) -> tuple[CarbonSignal, 
     return loaded
 
 
+def _india_window(payload: object) -> tuple[datetime, str, list[tuple[float, bool]]]:
+    if not isinstance(payload, dict) or payload.get("zone", INDIA_ZONE) != INDIA_ZONE:
+        raise ValueError(f"Electricity Maps history must be for {INDIA_ZONE}")
+    history = payload.get("history")
+    if not isinstance(history, list) or not history:
+        raise ValueError("Electricity Maps response has no history")
+
+    granularities = set()
+    if "temporalGranularity" in payload:
+        granularities.add(payload["temporalGranularity"])
+    by_time: dict[datetime, tuple[float, bool]] = {}
+    seen = set()
+    for row in history:
+        if not isinstance(row, dict) or not isinstance(row.get("datetime"), str):
+            continue
+        if row.get("zone", INDIA_ZONE) != INDIA_ZONE:
+            raise ValueError(f"Electricity Maps history contains a zone other than {INDIA_ZONE}")
+        if "temporalGranularity" in row:
+            granularities.add(row["temporalGranularity"])
+        stamp = _utc_timestamp(row["datetime"])
+        if stamp in seen:
+            raise ValueError(f"Electricity Maps history repeats {stamp.isoformat()}")
+        seen.add(stamp)
+        value, estimated = row.get("carbonIntensity"), row.get("isEstimated")
+        if _valid_intensity(value) and isinstance(estimated, bool):
+            by_time[stamp] = (float(value), estimated)
+
+    if len(granularities) > 1:
+        raise ValueError("Electricity Maps history contains mixed temporal granularities")
+    if granularities:
+        granularity = granularities.pop()
+    elif any(stamp.minute % 30 for stamp in seen):
+        granularity = "15_minutes"
+    elif any(stamp.minute for stamp in seen):
+        granularity = "30_minutes"
+    else:
+        granularity = "hourly"
+    if granularity not in INDIA_GRANULARITY_MINUTES:
+        raise ValueError("Electricity Maps history must be hourly, 30-minute or 15-minute data")
+
+    native_minutes = INDIA_GRANULARITY_MINUTES[granularity]
+    hour_aligned = native_minutes == 60
+    starts = (
+        stamp for stamp in by_time
+        if stamp.minute % (60 if hour_aligned else 30) == 0 and not (stamp.second or stamp.microsecond)
+    )
+    # Prefer the latest complete local morning, then the latest complete window.
+    morning_minute = 0 if hour_aligned else 30
+    native_step = timedelta(minutes=native_minutes)
+    candidates = sorted(
+        starts,
+        key=lambda stamp: (stamp.hour == 0 and stamp.minute == morning_minute, stamp),
+        reverse=True,
+    )
+    for start in candidates:
+        if all(start + i * native_step in by_time for i in range(360 // native_minutes)):
+            return start, granularity, [
+                by_time[start + ((i * 30) // native_minutes) * native_step]
+                for i in range(SLOT_COUNT)
+            ]
+    raise ValueError("Electricity Maps history has no contiguous six-hour window of valid readings")
+
+
+def _load_verified_india_snapshot(csv_path: Path) -> tuple[CarbonSignal, dict] | None:
+    published = read_snapshot(csv_path)
+    if published is None:
+        return None
+    data, meta = published
+    try:
+        start = _utc_timestamp(meta["window_start"])
+        end = _utc_timestamp(meta["window_end"])
+        _utc_timestamp(meta["fetched_at"])
+        granularity = meta["temporal_granularity"]
+        if (
+            meta["source"] != INDIA_SOURCE
+            or meta["url"] != INDIA_URL
+            or meta["zone"] != INDIA_ZONE
+            or meta["date"] != start.astimezone(IST).date().isoformat()
+            or granularity not in INDIA_GRANULARITY_MINUTES
+            or type(meta["any_estimated"]) is not bool
+            or start.minute % (60 if granularity == "hourly" else 30)
+            or start.second or start.microsecond
+            or end != start + SLOT_COUNT * SLOT
+        ):
+            return None
+
+        rows = csv.DictReader(StringIO(data.decode("utf-8"), newline=""), strict=True)
+        if tuple(rows.fieldnames or ()) != INDIA_CSV_COLUMNS:
+            return None
+        estimates = {}
+        for row in rows:
+            stamp = _utc_timestamp(row["timestamp"])
+            estimated = row["is_estimated"]
+            if stamp in estimates or None in row or estimated not in ("true", "false"):
+                return None
+            estimates[stamp] = estimated == "true"
+        if len(estimates) != SLOT_COUNT or any(estimates.values()) != meta["any_estimated"]:
+            return None
+        points, _, _ = CSVProvider(CSVConfig(str(csv_path))).get_signal(start, end, 30, verified_data=data)
+        if granularity == "hourly" and any(
+            (first.gco2_per_kwh, estimates[first.time]) != (second.gco2_per_kwh, estimates[second.time])
+            for first, second in zip(points[::2], points[1::2], strict=True)
+        ):
+            return None
+        for point in points:
+            point.source = INDIA_SOURCE
+            point.quality = Quality.ESTIMATED if estimates[point.time] else Quality.MEASURED
+    except (ValueError, TypeError, KeyError, OverflowError, csv.Error):
+        return None
+
+    provenance = {
+        **{field: meta[field] for field in (
+            "source", "zone", "url", "date", "window_start", "window_end",
+            "fetched_at", "temporal_granularity", "any_estimated", "sha256",
+        )},
+        "type": "AUDITED",
+        "label": INDIA_SOURCE,
+    }
+    return CarbonSignal(start=start, end=end, resolution_minutes=30, points=points, source=INDIA_SOURCE), provenance
+
+
+def fetch_india_snapshot(csv_path: Path = INDIA_CSV) -> tuple[CarbonSignal, dict]:
+    """Store one verified Electricity Maps history window for India Western Grid."""
+    key = environ.get("ELECTRICITY_MAPS_API_KEY", "").strip()
+    if not key:
+        raise ProviderNotAvailable("Set ELECTRICITY_MAPS_API_KEY in your shell, then rerun fetch_feeder_grid.py --source india.")
+    try:
+        response = httpx.get(INDIA_HISTORY_URL, headers={"auth-token": key}, timeout=15)
+        response.raise_for_status()
+        start, granularity, readings = _india_window(response.json())
+    except httpx.HTTPStatusError as exc:
+        raise ProviderNotAvailable(f"Electricity Maps returned HTTP {exc.response.status_code} for {INDIA_ZONE}.") from exc
+    except httpx.RequestError as exc:
+        raise ProviderNotAvailable(f"Electricity Maps request failed for {INDIA_ZONE}: {exc}") from exc
+    except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+        raise ProviderNotAvailable(f"Electricity Maps returned invalid history for {INDIA_ZONE}: {exc}") from exc
+
+    end = start + SLOT_COUNT * SLOT
+    fetched_at = datetime.now(timezone.utc)
+    with StringIO(newline="") as csv_text:
+        writer = csv.writer(csv_text, lineterminator="\n")
+        writer.writerow(INDIA_CSV_COLUMNS)
+        writer.writerows(
+            ((start + i * SLOT).isoformat(), value, str(estimated).lower())
+            for i, (value, estimated) in enumerate(readings)
+        )
+        data = csv_text.getvalue().encode("utf-8")
+    publish_snapshot(csv_path, data, {
+        "source": INDIA_SOURCE,
+        "zone": INDIA_ZONE,
+        "url": INDIA_URL,
+        "date": start.astimezone(IST).date().isoformat(),
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "fetched_at": fetched_at.isoformat(),
+        "temporal_granularity": granularity,
+        "any_estimated": any(estimated for _, estimated in readings),
+    })
+    loaded = _load_verified_india_snapshot(csv_path)
+    if loaded is None:
+        raise ProviderNotAvailable("India Western Grid snapshot could not be verified after writing.")
+    return loaded
+
+
 def clear_replay_cache() -> None:
     global _live_cache
     with _live_cache_lock:
@@ -298,6 +473,14 @@ def tariff_metadata() -> dict:
 
 
 def replay_signal(source: GridSource = "live", *, refresh: bool = False) -> tuple[CarbonSignal, dict]:
+    if source == "india":
+        india = _load_verified_india_snapshot(INDIA_CSV)
+        if india is None:
+            raise ProviderNotAvailable(
+                "India Western Grid (IN-WE) snapshot is missing or failed verification. "
+                "Set ELECTRICITY_MAPS_API_KEY and run fetch_feeder_grid.py --source india."
+            )
+        return india
     if source == "audited":
         audited = _load_verified_audited_snapshot(AUDITED_CSV)
         if audited is None:
@@ -488,8 +671,8 @@ def _solve_replay(
     scenario: ReplayCase,
     fairness: FairnessMode,
     guarantee: bool,
-    points_key: tuple[tuple[str, int, bool], ...],
-    provenance_items: tuple[tuple[str, str | None], ...],
+    points_key: tuple[tuple[str, float, bool, Quality], ...],
+    provenance_items: tuple[tuple[str, str | bool | None], ...],
 ) -> tuple[dict, CoordinationRequest, SchedulerInput, SchedulerResult | None]:
     provenance = dict(provenance_items)
     source = provenance["label"] or LIVE_SOURCE
@@ -498,20 +681,27 @@ def _solve_replay(
             time=datetime.fromisoformat(ts),
             gco2_per_kwh=val,
             signal_type=SignalType.AVERAGE,
-            quality=Quality.ESTIMATED if is_fc else Quality.MEASURED,
+            quality=quality,
             is_forecast=is_fc,
             source=source,
         )
-        for ts, val, is_fc in points_key
+        for ts, val, is_fc, quality in points_key
     ]
     start = points[0].time
     end = start + SLOT_COUNT * SLOT
     signal = CarbonSignal(start=start, end=end, resolution_minutes=30, points=points, source=source)
+    # CP-SAT uses integer intensity coefficients. Report emissions using the
+    # original India readings, including any fractional component.
+    accounting_intensities = [point.gco2_per_kwh for point in points] if provenance.get("zone") == INDIA_ZONE else None
     request = replay_request(signal, scenario, fairness, guarantee=False)
     horizon = SchedulingHorizon.create(signal.start, signal.end, signal.resolution_minutes)
     independent_request = request.model_copy(update={"coordination_mode": CoordinationMode.INDEPENDENT})
-    independent = COORDINATOR.coordinate(independent_request, signal, horizon=horizon)
-    coordinated, solved, merged = COORDINATOR.coordinate_detailed(request, signal, horizon=horizon)
+    independent = COORDINATOR.coordinate(
+        independent_request, signal, horizon=horizon, accounting_intensities=accounting_intensities,
+    )
+    coordinated, solved, merged = COORDINATOR.coordinate_detailed(
+        request, signal, horizon=horizon, accounting_intensities=accounting_intensities,
+    )
     if solved is not None:
         assert_per_bay_power_limit(merged, _allocations(solved))
     asap = ASAPScheduler().schedule(merged)
@@ -538,7 +728,7 @@ def _solve_replay(
     if scenario == "shared-feeder":
         guaranteed_request = replay_request(signal, scenario, fairness, guarantee=True)
         guaranteed_res, solved_guaranteed, merged_guaranteed = COORDINATOR.coordinate_detailed(
-            guaranteed_request, signal, horizon=horizon
+            guaranteed_request, signal, horizon=horizon, accounting_intensities=accounting_intensities,
         )
         if solved_guaranteed is not None:
             assert_per_bay_power_limit(merged_guaranteed, _allocations(solved_guaranteed))
@@ -585,6 +775,7 @@ def _solve_replay(
             merged_guaranteed=merged_guaranteed,
             guaranteed=solved_guaranteed,
             rates_inr_per_kwh=rates_inr,
+            accounting_intensities=accounting_intensities,
         )
         if scenario == "shared-feeder"
         else None
@@ -623,7 +814,7 @@ def run_replay(
 ) -> dict:
     signal, provenance = replay_signal(source=source)
     points_key = tuple(
-        (p.time.isoformat(), int(round(p.gco2_per_kwh)), bool(p.is_forecast))
+        (p.time.isoformat(), p.gco2_per_kwh if source == "india" else round(p.gco2_per_kwh), p.is_forecast, p.quality)
         for p in signal.points
     )
     provenance_items = tuple(sorted(provenance.items()))

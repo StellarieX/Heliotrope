@@ -18,6 +18,7 @@ against an arbitrary baseline.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import time
 
 from ..domain.carbon import CarbonSignal
@@ -68,6 +69,7 @@ class MultiUserCoordinator:
         solver_time_limit: float | None = None,
         *,
         horizon: SchedulingHorizon | None = None,
+        accounting_intensities: Sequence[float] | None = None,
     ) -> CoordinationResult:
         started = time.perf_counter()
         self._validate_request(request)
@@ -75,10 +77,12 @@ class MultiUserCoordinator:
         by_participant = self._split_inputs(request, merged)
 
         if request.coordination_mode is CoordinationMode.INDEPENDENT:
-            result = self._run_independent(request, merged, by_participant, solver_time_limit)
+            result = self._run_independent(
+                request, merged, by_participant, solver_time_limit, accounting_intensities
+            )
         else:
             result, _ = self._run_coordinated(
-                request, merged, by_participant, solver_time_limit
+                request, merged, by_participant, solver_time_limit, accounting_intensities
             )
 
         result.metrics.solve_time_ms = int((time.perf_counter() - started) * 1000)
@@ -92,6 +96,7 @@ class MultiUserCoordinator:
         solver_time_limit: float | None = None,
         *,
         horizon: SchedulingHorizon | None = None,
+        accounting_intensities: Sequence[float] | None = None,
     ):
         """Coordinated run returning (result, slot-level SchedulerResult, merged
         input) so execution tracking can follow the exact placement produced."""
@@ -100,7 +105,7 @@ class MultiUserCoordinator:
         merged = self._merged_input(request, signal, horizon)
         by_participant = self._split_inputs(request, merged)
         result, solved = self._run_coordinated(
-            request, merged, by_participant, solver_time_limit
+            request, merged, by_participant, solver_time_limit, accounting_intensities
         )
         result.metrics.solve_time_ms = int((time.perf_counter() - started) * 1000)
         result.solve_time_ms = result.metrics.solve_time_ms
@@ -261,6 +266,7 @@ class MultiUserCoordinator:
         merged: SchedulerInput,
         by_participant: dict[str, SchedulerInput],
         solver_time_limit: float | None,
+        accounting_intensities: Sequence[float] | None,
     ) -> CoordinationResult:
         # Each participant optimizes ALONE with the optimistic whole-connection
         # view — exactly the behavior that herds everyone into the same clean
@@ -288,6 +294,7 @@ class MultiUserCoordinator:
             solver_time_limit,
             solver_status="HEURISTIC" if ok else "INFEASIBLE",
             preferred=preferred, extra_warnings=pref_warnings,
+            accounting_intensities=accounting_intensities,
         )
 
     # --- coordinated mode ---------------------------------------------------------
@@ -323,6 +330,7 @@ class MultiUserCoordinator:
         merged: SchedulerInput,
         by_participant: dict[str, SchedulerInput],
         solver_time_limit: float | None,
+        accounting_intensities: Sequence[float] | None,
     ) -> tuple[CoordinationResult, SchedulerResult | None]:
         from ..domain.scheduling import SchedulerConfig
 
@@ -367,6 +375,7 @@ class MultiUserCoordinator:
                 "", solver_time_limit, solver_status=result.solver.status.value,
                 solve_ms=result.solver.solve_time_ms, preferred=preferred,
                 extra_warnings=pref_warnings,
+                accounting_intensities=accounting_intensities,
             ),
             result,
         )
@@ -456,6 +465,7 @@ class MultiUserCoordinator:
         solve_ms: int | None = None,
         preferred: dict[str, int] | None = None,
         extra_warnings: list[str] | None = None,
+        accounting_intensities: Sequence[float] | None = None,
     ) -> CoordinationResult:
         horizon = merged.horizon
         n = horizon.slot_count
@@ -470,7 +480,7 @@ class MultiUserCoordinator:
                     agg_flex_w[slot] += power
         baseline_kw = [merged.baseline.at(s) / 1000.0 for s in range(n)]
 
-        carbon = merged.carbon.gco2_per_kwh
+        carbon = merged.carbon.gco2_per_kwh if accounting_intensities is None else accounting_intensities
         aggregate, congestion = [], []
         violations = 0
         for s in range(n):
@@ -511,7 +521,7 @@ class MultiUserCoordinator:
             placement = placements.get(job.participant_id)
             if placement is not None:
                 stats_by_job[job.id] = self.accounting.job_accounting(
-                    merged, job.id, placement
+                    merged, job.id, placement, accounting_intensities=accounting_intensities,
                 )
             else:
                 stats_by_job[job.id] = {"energy_kwh": 0.0, "co2_kg": 0.0}
@@ -582,7 +592,7 @@ class MultiUserCoordinator:
             congestion_profile=congestion,
             metrics=CoordinationMetrics(
                 total_energy_kwh=round(total_energy, 4),
-                total_co2_kg=round(total_co2, 4),
+                total_co2_kg=round(total_co2, 4) if accounting_intensities is None else total_co2,
                 peak_kw=round(peak_kw, 3),
                 capacity_violations=violations,
                 total_delay_minutes=round(total_delay_min, 1),

@@ -6,6 +6,7 @@ import type {
   ClassifyResponse,
   CoordinationResult,
   ExecutionState,
+  FeederGridSource,
   FeederReplay,
   FeederScenario,
   LoadSpec,
@@ -143,7 +144,7 @@ export function getFeederReplay(
   fairness: "AVG" | "MAX",
   disruption: boolean,
   guarantee = false,
-  source: "live" | "audited" = "live",
+  source: FeederGridSource = "live",
 ): Promise<FeederReplay> {
   const query = new URLSearchParams({
     scenario,

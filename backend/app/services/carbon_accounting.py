@@ -32,6 +32,7 @@ no number is reported rather than a wrong one.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -211,15 +212,17 @@ class CarbonAccountingService:
     # --- per-job attribution (§31, §51, §52) -------------------------------
 
     def job_accounting(
-        self, scheduler_input: SchedulerInput, job_id: str, placement: Placement
+        self, scheduler_input: SchedulerInput, job_id: str, placement: Placement,
+        *, accounting_intensities: Sequence[float] | None = None,
     ) -> dict:
         """Emissions attributable to one job, for the explanation objects."""
         horizon = scheduler_input.horizon
         slot_minutes = horizon.slot_minutes
         slots = placement.job_slots(job_id)
         energy_kwh = sum(slots.values()) * slot_minutes / WMIN_PER_KWH
+        intensity_at = scheduler_input.carbon.at if accounting_intensities is None else accounting_intensities.__getitem__
         co2_kg = sum(
-            power_w * slot_minutes * scheduler_input.carbon.at(slot) / CO2_KG_DIVISOR
+            power_w * slot_minutes * intensity_at(slot) / CO2_KG_DIVISOR
             for slot, power_w in slots.items()
         )
         peak_w = max(slots.values()) if slots else 0

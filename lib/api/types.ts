@@ -318,7 +318,7 @@ export interface CoordinationResult {
 }
 
 export type FeederScenario = "shared-feeder" | "short-deadline";
-export type FeederGridSource = "live" | "audited";
+export type FeederGridSource = "live" | "audited" | "india";
 
 interface ReplayEvent {
   job_id: string;
@@ -375,6 +375,12 @@ export interface FeederReplay {
     window_start: string;
     window_end: string;
     forecast_status?: "unknown";
+    source?: string;
+    zone?: "IN-WE";
+    date?: string;
+    temporal_granularity?: "hourly" | "30_minutes" | "15_minutes";
+    any_estimated?: boolean;
+    sha256?: string;
   };
   tariff: FeederTariffInfo;
   slots: Array<{

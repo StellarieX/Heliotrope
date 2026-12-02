@@ -1,6 +1,6 @@
 # Shared feeder replay
 
-Open `http://localhost:3000/dashboard/coordinator` and sign in. Choose **Live NESO now** for the current window or **Audited Dec 1 actuals** to reproduce the reference run. [Local setup](SETUP.md)
+Open `http://localhost:3000/dashboard/coordinator` and sign in. Choose **Live NESO now** for the current window, **Audited Dec 1 actuals** to reproduce the reference run, or **India Western Grid (IN-WE)** to replay a verified Electricity Maps history window. [Local setup](SETUP.md)
 
 ## Workload and baselines
 
@@ -37,10 +37,13 @@ Use the **Unplug a bay** controls (`Bay 1`–`Bay 6` buttons and time slider) to
 | --- | --- | --- |
 | Live NESO now | Twelve half-hours beginning at the current UTC half-hour boundary. Each slot uses the published actual when available and otherwise uses the forecast. | On a handled provider failure, the backend tries the last live snapshot and returns `CACHED` with its original window and capture time. With no usable snapshot it returns `503 provider_unavailable`. |
 | Audited Dec 1 actuals | Twelve actual readings in the fixed reference window beginning December 1, 2026 at 00:00 UTC. | Audited mode needs its own CSV and matching digest. Prepare it with `python backend/scripts/fetch_feeder_grid.py --source audited`. |
+| India Western Grid (IN-WE) | A six-hour Electricity Maps history window. The fetcher prefers a start at 06:00 IST (05:30 IST for hourly data) and otherwise picks the latest complete window. One hourly reading covers two 30-minute slots. | India mode requires a verified India snapshot and returns `503 provider_unavailable` when it is missing or invalid. |
 
 Live responses can be reused for ten minutes within the same UTC half-hour. The backend writes live readings to `backend/data/feeder-grid-live.csv` and the digest to `feeder-grid-live.meta.json` alongside it. Audited mode reads `feeder-grid.csv` and `feeder-grid.meta.json` from the same directory. Keep each CSV and its sidecar together. During publication, a temporary `.pending.json` journal preserves the previous verified snapshot until the new sidecar commits. An interrupted update can still serve the former snapshot. A missing or modified file fails verification unless it matches the exact recorded state of an interrupted update.
 
-Each new CSV records whether a slot used a forecast. Older live CSVs without these flags retain their original capture window and time, with `carbon.forecast_status` set to `unknown` and the readings treated as estimated. Run the audited fetch once to replace any older audited CSV that lacks per-slot flags. In cached mode, read the displayed window to see which hours the comparison covers.
+NESO CSVs record whether a slot used a forecast. Older live CSVs without these flags retain their original capture window and time, with `carbon.forecast_status` set to `unknown` and the readings treated as estimated. Run the audited fetch once to replace any older audited CSV that lacks per-slot flags. In cached mode, read the displayed window to see which hours the comparison covers.
+
+Set `ELECTRICITY_MAPS_API_KEY` in your shell and run `python backend/scripts/fetch_feeder_grid.py --source india` from the repository root. This saves `backend/data/feeder-grid-in-we.csv` and `backend/data/feeder-grid-in-we.meta.json`. The sidecar records the window's start date in IST, the UTC bounds, the provider's granularity, whether any selected value is estimated, and the CSV digest. Keep both files together. To open the replay directly, append `?source=india` to the coordinator URL or the replay API URL. [Electricity Maps history](https://app.electricitymaps.com/docs/v3/reference/carbon-intensity/history)
 
 Estimated charging emissions sum each slot’s charging energy (`kWh`) times its grid intensity (`gCO₂/kWh`) divided by `1,000`. Charging-only electricity cost (`₹`) uses the reference `MPERC FY 2026-27 HT` Time-of-Day tariff evaluated in IST (`UTC+5:30`): Night (`22:00–06:00 IST`) at `₹7.00/kWh`, Peak (`06:00–09:00`, `17:00–22:00 IST`) at `₹8.40/kWh` (`+20%`), and Solar (`09:00–17:00 IST`) at `₹5.60/kWh` (`-20%`). The `2 kW` background demand is excluded from both CO₂ and INR totals.
 

@@ -30,7 +30,9 @@ The service reads its configuration from process environment variables. [Configu
 | `CARBON_MAX_RANGE_DAYS` / `CARBON_CACHE_TTL_S` / `CARBON_SYNTHETIC_SEED` | `7` / `300` / `7` | tuning |
 | `LOAD_INTELLIGENCE_PROVIDER` | `rule_based` | `jev`/`auto` ask Jev (TypeSafe System One, `app/services/jev_client.py`) when a key is set: two Choice questions classify a load (confidence = the weaker answer's calibrated confidence), one Score question rates importance for `/loads/prioritize`; cached, `JEV_MAX_CALLS_PER_MIN` cap, per-request fallback to the rules |
 | `DEFAULT_LOAD_TIMEZONE` | `UTC` | naive datetimes in load normalization map to UTC with a warning |
-| `JEV_API_KEY` (or `TYPESAFE_API_KEY`) / `ELECTRICITY_MAPS_API_KEY` / `ELECTRICITY_MAPS_ZONE` | unset / unset / `US-CAL-CISO` | reserved, never sent to the browser; the Jev key goes only to `api.typesafe.ai` |
+| `JEV_API_KEY` (or `TYPESAFE_API_KEY`) | unset | Server-only key sent to `api.typesafe.ai` |
+| `ELECTRICITY_MAPS_API_KEY` | unset | Shell environment variable for fetching the India Western Grid replay snapshot |
+| `ELECTRICITY_MAPS_ZONE` | `US-CAL-CISO` | Zone for the generic external carbon provider |
 
 ## Execution lifecycle
 

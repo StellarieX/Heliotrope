@@ -59,9 +59,9 @@ function signedInr(delta: number) {
   return `${clean > 0 ? "+" : "-"}₹${Math.abs(clean).toFixed(2)}`;
 }
 
-function carbonTypeLabel(type: Replay["carbon"]["type"]) {
+function carbonTypeLabel({ type, zone }: Replay["carbon"]) {
   if (type === "LIVE") return "Live";
-  if (type === "AUDITED") return "Audited Dec 1 actuals";
+  if (type === "AUDITED") return zone === "IN-WE" ? "Audited history" : "Audited Dec 1 actuals";
   return "Cached real snapshot";
 }
 
@@ -303,9 +303,9 @@ function ComparisonMatrix({ replay }: { replay: Replay }) {
         </table>
       </div>
       <p className={styles.provenanceNote}>
-        Carbon source: <strong>{carbonTypeLabel(replay.carbon.type)}</strong> — {replay.carbon.label}
+        Carbon source: <strong>{carbonTypeLabel(replay.carbon)}</strong> · {replay.carbon.label}
         {replay.carbon.fetched_at ? ` · captured ${utcStamp(replay.carbon.fetched_at)}` : ""}
-        {replay.carbon.url ? <> (<a href={replay.carbon.url}>NESO feed</a>)</> : null}
+        {replay.carbon.url ? <> (<a href={replay.carbon.url}>{replay.carbon.zone === "IN-WE" ? "Electricity Maps" : "NESO feed"}</a>)</> : null}
         {" · "}
         Tariff reference: <strong>{replay.tariff.label}</strong> ({clockIst(slots[0]?.timestamp)}–{clockIst(replay.deadline)} IST: Night {inr(replay.tariff.bands.night.rate_inr_per_kwh)}/kWh, Peak {inr(replay.tariff.bands.peak.rate_inr_per_kwh)}/kWh, Solar {inr(replay.tariff.bands.solar.rate_inr_per_kwh)}/kWh).
       </p>
@@ -373,7 +373,7 @@ function FeederChart({ replay, activeCoordinated, activeLabel, usingGuarantee }:
         <div className={styles.plotLabels}>
           <span>Grid intensity in gCO₂/kWh</span>
           <span>
-            {carbonTypeLabel(replay.carbon.type)} ·{" "}
+            {carbonTypeLabel(replay.carbon)} ·{" "}
             {replay.carbon.url ? <a href={replay.carbon.url}>{replay.carbon.label}</a> : replay.carbon.label}
             {replay.carbon.fetched_at ? ` · ${utcStamp(replay.carbon.fetched_at)}` : ""}
           </span>
@@ -515,7 +515,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
   }
 
   const loading = result?.request !== request;
-  const replay = result && "data" in result ? result.data : null;
+  const replay = !loading && result && "data" in result ? result.data : null;
   const error = !loading && result && "error" in result ? result.error : null;
 
   function update(
@@ -561,7 +561,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
     : null;
   const readinessCost = replay?.early_departure?.carbon_cost_of_readiness_kg ?? replay?.early_departure?.guarantee_extra_co2_kg ?? null;
 
-  const activeSourceType = replay?.carbon.type ?? (selection.source === "audited" ? "AUDITED" : "LIVE");
+  const activeSourceType = replay?.carbon.type ?? (selection.source === "live" ? "LIVE" : "AUDITED");
 
   return (
     <main className={styles.shell}>
@@ -615,14 +615,14 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
             <p className={styles.eyebrow}>Shared feeder · coordination</p>
             <h1>Shared feeder coordinator</h1>
             <p className={styles.heroDesc}>
-              Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery on real GB grid data.
+              Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery on the selected grid data.
             </p>
           </div>
           <div className={styles.context}>
             <div className={styles.contextTitle}>
               <i className={activeSourceType === "LIVE" ? styles.dotLive : activeSourceType === "AUDITED" ? styles.dotAudited : styles.dotCached} aria-hidden="true" />
               <strong>
-                {activeSourceType === "LIVE"
+                {selection.source === "india" ? "India Western Grid (IN-WE)" : activeSourceType === "LIVE"
                   ? "Live NESO grid feed"
                   : activeSourceType === "AUDITED"
                     ? "Audited Dec 1 NESO actuals"
@@ -631,9 +631,11 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
             </div>
             <span>
               {replay
-                ? `${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC (${clockIst(replay.carbon.window_start)}–${clockIst(replay.carbon.window_end)} IST)`
+                ? `${replay.carbon.date ? `${replay.carbon.date} · ` : ""}${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC (${clockIst(replay.carbon.window_start)}–${clockIst(replay.carbon.window_end)} IST)`
                 : "6 h (12 × 30-min slots) · MPERC ToD"}
             </span>
+            {replay?.carbon.temporal_granularity === "hourly" && <span>Hourly readings mapped to 30-min slots</span>}
+            {replay?.carbon.any_estimated && <span>Includes Electricity Maps estimates</span>}
           </div>
         </section>
 
@@ -645,7 +647,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
               disabled={loading}
               onChange={(e) => update(e.target.value === "short-deadline" ? "short-deadline" : "shared-feeder", selection.fairness)}
             >
-              <option value="shared-feeder">Shared overnight charging (6 h)</option>
+              <option value="shared-feeder">Shared charging (6 h)</option>
               <option value="short-deadline">All bays due in two hours</option>
             </select>
           </label>
@@ -654,6 +656,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
             <div className={styles.segmented}>
               <button type="button" aria-pressed={selection.source === "live"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "live")}>Live NESO now</button>
               <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "audited")}>Audited Dec 1 actuals</button>
+              <button type="button" aria-pressed={selection.source === "india"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "india")}>India Western Grid (IN-WE)</button>
             </div>
           </fieldset>
           {selection.scenario === "shared-feeder" && (
@@ -678,11 +681,11 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
         </details>
 
         <div aria-busy={loading}>
-          {loading && <p role="status" className={styles.status}>Loading real NESO grid data and running the feeder comparison…</p>}
+          {loading && <p role="status" className={styles.status}>Loading grid data and running the feeder comparison…</p>}
           {error && (
             <section className={styles.diagnostic} role="alert" aria-labelledby="feeder-error-title">
               <h2 id="feeder-error-title">Grid data unavailable</h2>
-              <p>{error} Heliotrope does not fabricate synthetic carbon intensity when real NESO data or a verified real snapshot is unavailable.</p>
+              <p>{error}</p>
               <p><button type="button" className={styles.primaryBtn} onClick={() => setRequest((n) => n + 1)}>Retry fetch</button></p>
             </section>
           )}
@@ -705,7 +708,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
                 <small>
                   {usingGuarantee && readinessCost !== null
                     ? `Readiness cost: ${signedKg(readinessCost)} CO₂ vs. pure carbon`
-                    : `${carbonTypeLabel(replay.carbon.type)} · ${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC`}
+                    : `${carbonTypeLabel(replay.carbon)} · ${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC`}
                 </small>
               </div>
             </div>

@@ -79,6 +79,7 @@ def _plan(
     result: SchedulerResult,
     plan_id: str,
     rates_inr_per_kwh: Sequence[float] | None = None,
+    accounting_intensities: Sequence[float] | None = None,
 ) -> dict:
     slot_minutes = merged.horizon.slot_minutes
     participant_of = {job.id: (job.participant_id or job.id) for job in merged.jobs}
@@ -98,7 +99,8 @@ def _plan(
         assert_per_bay_power_limit(merged, allocs_by_job)
 
     trajectories: dict[str, list[float]] = {}
-    carbon_units = 0
+    carbon = merged.carbon.gco2_per_kwh if accounting_intensities is None else accounting_intensities
+    carbon_units = 0.0
     for bay_id in bays:
         power_by_slot = bay_slot_power.get(bay_id, {})
         energy_wmin = 0
@@ -106,7 +108,7 @@ def _plan(
         for slot in range(merged.horizon.slot_count):
             delivered = power_by_slot.get(slot, 0) * slot_minutes
             energy_wmin += delivered
-            carbon_units += delivered * merged.carbon.at(slot)
+            carbon_units += delivered * carbon[slot]
             cumulative.append(energy_wmin / WMIN_PER_KWH)
         trajectories[bay_id] = cumulative
 
@@ -152,6 +154,7 @@ def compare_early_departure(
     merged_guaranteed: SchedulerInput | None = None,
     guaranteed: SchedulerResult | None = None,
     rates_inr_per_kwh: Sequence[float] | None = None,
+    accounting_intensities: Sequence[float] | None = None,
 ) -> dict:
     jobs = []
     for job in merged.jobs:
@@ -163,14 +166,14 @@ def compare_early_departure(
         }))
     pausable = merged.model_copy(update={"jobs": jobs})
     without_minimum = PausableChargingScheduler(minimum_kwh=0).schedule(pausable)
-    reference = _plan(pausable, without_minimum, "pausable-reference", rates_inr_per_kwh)
+    reference = _plan(pausable, without_minimum, "pausable-reference", rates_inr_per_kwh, accounting_intensities)
 
     if merged_guaranteed is not None and guaranteed is not None:
-        guarantee = _plan(merged_guaranteed, guaranteed, "guaranteed", rates_inr_per_kwh)
+        guarantee = _plan(merged_guaranteed, guaranteed, "guaranteed", rates_inr_per_kwh, accounting_intensities)
         guarantee_status = guaranteed.status
     else:
         guaranteed_pausable = PausableChargingScheduler(minimum_kwh=MINIMUM_KWH).schedule(pausable)
-        guarantee = _plan(pausable, guaranteed_pausable, "guaranteed", rates_inr_per_kwh)
+        guarantee = _plan(pausable, guaranteed_pausable, "guaranteed", rates_inr_per_kwh, accounting_intensities)
         guarantee_status = guaranteed_pausable.status
 
     checkpoint = CHECKPOINT_MINUTES // merged.horizon.slot_minutes
@@ -180,10 +183,10 @@ def compare_early_departure(
     ):
         raise RuntimeError("Feeder replay violated the charging checkpoint")
 
-    asap_plan = _plan(merged, asap, "asap", rates_inr_per_kwh)
+    asap_plan = _plan(merged, asap, "asap", rates_inr_per_kwh, accounting_intensities)
     plans = [asap_plan]
     if coordinated is not None:
-        plans.append(_plan(merged, coordinated, "coordinated", rates_inr_per_kwh))
+        plans.append(_plan(merged, coordinated, "coordinated", rates_inr_per_kwh, accounting_intensities))
     plans.append(guarantee)
 
     extra_co2 = (

@@ -6,6 +6,7 @@ import json
 from urllib.error import URLError
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from app.domain.carbon import Quality
@@ -60,9 +61,167 @@ def _mock_live(monkeypatch, rows, start=DEC1_00Z_START):
 def client(monkeypatch, tmp_path):
     monkeypatch.setattr(feeder_replay, "LIVE_CSV", tmp_path / "feeder-grid-live.csv")
     monkeypatch.setattr(feeder_replay, "AUDITED_CSV", tmp_path / "feeder-grid.csv")
+    monkeypatch.setattr(feeder_replay, "INDIA_CSV", tmp_path / "feeder-grid-in-we.csv")
     _mock_live(monkeypatch, RECORDED_NESO_DEC1_00Z, DEC1_00Z_START)
     yield TestClient(app)
     feeder_replay.clear_replay_cache()
+
+
+def _india_history(start, granularity, values):
+    step = timedelta(minutes=feeder_replay.INDIA_GRANULARITY_MINUTES[granularity])
+    return {
+        "zone": "IN-WE",
+        "temporalGranularity": granularity,
+        "history": [
+            {
+                "zone": "IN-WE",
+                "datetime": (start + i * step).isoformat(),
+                "carbonIntensity": value,
+                "isEstimated": i == 1,
+            }
+            for i, value in enumerate(values)
+        ],
+    }
+
+
+def _publish_india_fixture(monkeypatch):
+    history = _india_history(
+        DEC1_00Z_START, "hourly", [850.1234, 800.25, 750, 700.1, 650.5, 600.375, 550, 500],
+    )
+    monkeypatch.setenv("ELECTRICITY_MAPS_API_KEY", "test-token")
+
+    def history_get(url, *, headers, timeout):
+        assert url == "https://api.electricitymaps.com/v3/carbon-intensity/history?zone=IN-WE"
+        assert headers == {"auth-token": "test-token"}
+        assert timeout == 15
+        return httpx.Response(200, json=history, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(feeder_replay.httpx, "get", history_get)
+    return feeder_replay.fetch_india_snapshot(feeder_replay.INDIA_CSV)
+
+
+def test_india_requires_a_verified_snapshot(client, monkeypatch):
+    url = "/api/v1/coordination/replay?source=india"
+    response = client.get(url)
+    assert response.status_code == 503
+    assert "fetch_feeder_grid.py --source india" in response.text
+    _publish_india_fixture(monkeypatch)
+    assert client.get(url).status_code == 200
+    path = feeder_replay.INDIA_CSV
+    path.write_bytes(path.read_bytes() + b"\n")
+    assert client.get(url).status_code == 503
+    assert client.get("/api/v1/coordination/replay?source=live").status_code == 200
+
+
+@pytest.mark.parametrize("problem", ["missing-slot", "wrong-zone", "bad-estimate"])
+def test_india_requires_exact_slot_coverage_and_metadata(client, monkeypatch, problem):
+    _publish_india_fixture(monkeypatch)
+    path = feeder_replay.INDIA_CSV
+    sidecar = feeder_replay.live_meta_path(path)
+    meta = json.loads(sidecar.read_text(encoding="utf-8"))
+    if problem == "missing-slot":
+        rows = path.read_bytes().splitlines(keepends=True)
+        path.write_bytes(b"".join(rows[:-1]))
+        meta["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    elif problem == "wrong-zone":
+        meta["zone"] = "IN-NO"
+    else:
+        meta["any_estimated"] = False
+    sidecar.write_text(json.dumps(meta), encoding="utf-8")
+    assert client.get("/api/v1/coordination/replay?source=india").status_code == 503
+
+
+def test_india_verified_hourly_data_and_guarantee_accounting(client, monkeypatch):
+    signal, provenance = _publish_india_fixture(monkeypatch)
+    assert signal.points[2].quality is Quality.ESTIMATED
+    assert signal.points[3].quality is Quality.ESTIMATED
+    assert not any(point.is_forecast for point in signal.points)
+    response = client.get("/api/v1/coordination/replay?source=india&guarantee=true")
+    assert response.status_code == 200
+    data = response.json()
+    carbon = data["carbon"]
+    assert carbon == provenance
+    assert carbon["type"] == "AUDITED"
+    assert carbon["label"] == "Electricity Maps, India Western Grid (IN-WE)"
+    assert carbon["zone"] == "IN-WE"
+    assert carbon["url"] == "https://app.electricitymaps.com/zone/IN-WE"
+    assert carbon["date"] == "2026-12-01"
+    assert carbon["window_start"] == DEC1_00Z_START.isoformat()
+    assert carbon["window_end"] == (DEC1_00Z_START + timedelta(hours=6)).isoformat()
+    assert carbon["temporal_granularity"] == "hourly"
+    assert carbon["any_estimated"] is True
+    assert carbon["sha256"] == hashlib.sha256(feeder_replay.INDIA_CSV.read_bytes()).hexdigest()
+    assert data["active_plan"] == "guaranteed"
+    assert data["tariff"]["label"] == "MPERC FY 2026-27 HT ToD reference"
+    assert [slot["gco2_per_kwh"] for slot in data["slots"]] == [
+        850.1234, 850.1234, 800.25, 800.25, 750, 750, 700.1, 700.1, 650.5, 650.5, 600.375, 600.375,
+    ]
+    assert [slot["tariff_inr_per_kwh"] for slot in data["slots"]] == [7.0] + [8.4] * 6 + [5.6] * 5
+    assert client.get("/api/v1/coordination/replay").json()["carbon"]["type"] == "LIVE"
+    assert client.get("/api/v1/coordination/replay?source=india&guarantee=true").json() == data
+
+    plans = {plan["id"]: plan for plan in data["early_departure"]["plans"]}
+    guarantee = plans["guaranteed"]
+    assert guarantee["stranded_bays_at_checkpoint"] == 0
+    assert guarantee["min_kwh_at_checkpoint"] == 4
+    assert plans["coordinated"]["stranded_bays_at_checkpoint"] == 6
+    for trajectory in guarantee["charged_kwh_by_bay"].values():
+        assert trajectory[-1] == 8
+        assert all(0 <= 2 * (after - before) <= 8 for before, after in zip(trajectory, trajectory[1:]))
+    assert max(guarantee["profile_kw"]) <= 20
+
+    comparison = data["comparison"]
+    for strategy in ("independent", "asap", "coordinated", "guaranteed"):
+        result = comparison[strategy]
+        if strategy == "asap":
+            profile, co2 = result["profile_kw"], result["co2_kg"]
+        else:
+            profile = [point["total_kw"] for point in result["aggregate_profile"]]
+            co2 = result["metrics"]["total_co2_kg"]
+        charging = [(power - data["baseline_kw"]) * 0.5 for power in profile]
+        assert sum(charging) == data["required_kwh"]
+        expected_co2 = sum(kwh * slot["gco2_per_kwh"] / 1000 for kwh, slot in zip(charging, data["slots"]))
+        expected_inr = sum(kwh * slot["tariff_inr_per_kwh"] for kwh, slot in zip(charging, data["slots"]))
+        assert co2 == pytest.approx(expected_co2)
+        assert comparison["costs_inr"][strategy] == pytest.approx(expected_inr)
+        if strategy in plans:
+            assert plans[strategy]["co2_kg"] == pytest.approx(expected_co2)
+            assert plans[strategy]["cost_inr"] == pytest.approx(expected_inr)
+    assert data["early_departure"]["carbon_cost_of_readiness_kg"] == pytest.approx(
+        guarantee["co2_kg"] - data["early_departure"]["pausable_reference_co2_kg"]
+    )
+
+
+@pytest.mark.parametrize(("granularity", "step"), [("30_minutes", 1), ("15_minutes", 2)])
+def test_india_fetch_prefers_local_morning_and_samples_half_hours(granularity, step):
+    history = _india_history(DEC1_00Z_START, granularity, range(40 * step))
+    start, resolved, readings = feeder_replay._india_window(history)
+    assert start == DEC1_00Z_START + timedelta(minutes=30)
+    assert resolved == granularity
+    assert [value for value, _ in readings] == list(range(step, 13 * step, step))
+    assert any(estimated for _, estimated in readings) == (step == 1)
+
+
+def test_india_fetch_falls_back_to_a_complete_window_without_filling_gaps():
+    history = _india_history(
+        DEC1_00Z_START, "hourly",
+        [650, 640, float("nan"), 620, 610, 600, 590, 580, 570],
+    )
+    start, _, readings = feeder_replay._india_window(history)
+    assert start == DEC1_00Z_START + timedelta(hours=3)
+    assert [value for value, _ in readings[::2]] == [620, 610, 600, 590, 580, 570]
+    history["history"].pop()
+    with pytest.raises(ValueError, match="contiguous six-hour window"):
+        feeder_replay._india_window(history)
+
+
+def test_india_fetch_requires_key_without_attempting_request(monkeypatch, tmp_path):
+    monkeypatch.delenv("ELECTRICITY_MAPS_API_KEY", raising=False)
+    monkeypatch.setattr(feeder_replay.httpx, "get", lambda *args, **kwargs: pytest.fail("unexpected request"))
+    path = tmp_path / "feeder-grid-in-we.csv"
+    with pytest.raises(feeder_replay.ProviderNotAvailable, match="Set ELECTRICITY_MAPS_API_KEY"):
+        feeder_replay.fetch_india_snapshot(path)
+    assert not path.exists()
 
 
 def test_live_fetch_persists_verified_csv_and_accounts_for_energy_and_inr(client):

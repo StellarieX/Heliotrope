@@ -75,6 +75,10 @@ class CSVProvider:
             text = resolved.read_text(encoding="utf-8")
         except OSError as exc:
             raise ProviderDataInvalid(f"cannot read CSV at {self.config.path}: {exc}") from exc
+        return self._parse(text)
+
+    @staticmethod
+    def _parse(text: str) -> dict[datetime, float]:
         rows = list(csv.DictReader(text.splitlines()))
         if len(rows) > MAX_CSV_ROWS:
             raise ProviderDataInvalid(
@@ -106,10 +110,13 @@ class CSVProvider:
         return values
 
     def get_signal(
-        self, start: datetime, end: datetime, resolution_minutes: int
+        self, start: datetime, end: datetime, resolution_minutes: int,
+        *, verified_data: bytes | None = None,
     ) -> tuple[list[CarbonPoint], int, int]:
         """Returns (points, missing_count, interpolated_count)."""
-        data = self._load()
+        # Use the bytes authenticated by the caller instead of reopening a
+        # snapshot that a different writer may have replaced in the meantime.
+        data = self._load() if verified_data is None else self._parse(verified_data.decode("utf-8"))
         slots = generate_slots(start, end, resolution_minutes)
         missing = find_missing_slots(slots, set(data))
         interpolated = 0

@@ -15,6 +15,6 @@ export default async function CoordinatorPage({ searchParams }: {
     initialFairness={query.fairness === "AVG" ? "AVG" : "MAX"}
     initialDisruption={query.disruption === "true"}
     initialGuarantee={query.guarantee === "true"}
-    initialSource={query.source === "audited" ? "audited" : "live"}
+    initialSource={query.source === "audited" || query.source === "india" ? query.source : "live"}
   />;
 }

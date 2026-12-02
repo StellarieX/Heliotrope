@@ -121,7 +121,7 @@ def _json_bytes(meta: dict) -> bytes:
 
 def _order(meta: dict) -> tuple[datetime, datetime] | None:
     try:
-        start = datetime.fromisoformat(meta["start"])
+        start = datetime.fromisoformat(meta.get("window_start", meta.get("start")))
         fetched_at = datetime.fromisoformat(meta["fetched_at"])
         if start.tzinfo is not None and fetched_at.tzinfo is not None:
             return start, fetched_at
