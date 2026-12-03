@@ -104,12 +104,20 @@ def test_india_requires_a_verified_snapshot(client, monkeypatch):
     url = "/api/v1/coordination/replay?source=india"
     response = client.get(url)
     assert response.status_code == 503
-    assert "fetch_feeder_grid.py --source india" in response.text
+    unavailable = response.json()
+    assert unavailable["code"] == "provider_unavailable"
+    assert "ELECTRICITY_MAPS_API_KEY" not in response.text
+    assert "fetch_feeder_grid.py" not in response.text
     _publish_india_fixture(monkeypatch)
-    assert client.get(url).status_code == 200
+    response = client.get(url)
+    assert response.status_code == 200
     path = feeder_replay.INDIA_CSV
+    assert response.json()["carbon"]["zone"] == "IN-WE"
+    assert response.json()["carbon"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     path.write_bytes(path.read_bytes() + b"\n")
-    assert client.get(url).status_code == 503
+    tampered = client.get(url)
+    assert tampered.status_code == 503
+    assert tampered.json() == unavailable
     assert client.get("/api/v1/coordination/replay?source=live").status_code == 200
 
 

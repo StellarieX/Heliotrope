@@ -12,6 +12,8 @@ The backend uses `/srv/data` inside the container. Live mode writes its most rec
 
 Run `docker build -f backend/Dockerfile -t heliotrope-backend .` from the repository root. The image build needs network access to fetch the audited window, and NESO must provide actual readings for all twelve slots. For a local installation, prepare the reference window from the repository root with `python backend/scripts/fetch_feeder_grid.py --source audited`. [Grid sources and tariff](FEEDER_REPLAY.md)
 
+Set `ELECTRICITY_MAPS_API_KEY` as a runtime secret on the Render backend to enable India Western Grid. Each new container fetches and verifies the India CSV and its SHA-256 sidecar before serving traffic. If the key is absent or the provider fetch fails, the backend still starts and India replay returns HTTP 503 whenever it lacks a verified snapshot.
+
 ## Importing historical data
 
 Back up the Firebase export and SQLite database, and take a restorable PostgreSQL backup. Import or create Supabase Auth accounts separately, verify their identities, and explicitly map each Firebase UID to its Supabase UUID. Verify a schedule's ownership separately because the previous store carried no account identifier. Freeze writes during cutover and rehearse on an isolated database first. Fold `users/{uid}/settings/prefs.maxPowerKw` into `profile.maxPowerKw` in the normalized export.

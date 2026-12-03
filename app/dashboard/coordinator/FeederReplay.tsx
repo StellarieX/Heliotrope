@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import EmailAuthForm from "../../EmailAuthForm";
 import { getFeederReplay } from "@/lib/api/client";
 import type {
@@ -17,6 +18,36 @@ import { getSupabase, onAuthStateChanged, signOut, type User } from "../../../li
 import styles from "./feeder.module.css";
 
 type Fairness = "AVG" | "MAX";
+
+type ReplaySelection = {
+  scenario: FeederScenario;
+  objective: FeederObjective;
+  fairness: Fairness;
+  disruption: boolean;
+  guarantee: boolean;
+  source: FeederGridSource;
+};
+
+function readSelection(query: string): ReplaySelection {
+  const params = new URLSearchParams(query);
+  const scenario = params.get("scenario");
+  const objective = params.get("objective");
+  const source = params.get("source");
+  return {
+    scenario: scenario === "short-deadline" || scenario === "campus-microgrid" ? scenario : "shared-feeder",
+    objective: objective === "balanced" || objective === "cost" ? objective : "carbon",
+    fairness: params.get("fairness") === "AVG" ? "AVG" : "MAX",
+    disruption: scenario !== "campus-microgrid" && params.get("disruption") === "true",
+    guarantee: scenario !== "short-deadline" && params.get("guarantee") === "true",
+    source: source === "audited" || source === "india" ? source : "live",
+  };
+}
+
+const sourceLabels: Record<FeederGridSource, string> = {
+  live: "Live NESO",
+  audited: "Audited Dec 1",
+  india: "India Western Grid (IN-WE)",
+};
 
 const objectiveLabels: Record<FeederObjective, string> = {
   carbon: "Minimize CO₂",
@@ -490,30 +521,22 @@ function FeederChart({ replay, activeCoordinated, activeLabel, usingGuarantee }:
   );
 }
 
-export default function FeederReplay({ initialScenario, initialObjective, initialFairness, initialDisruption, initialGuarantee, initialSource }: {
-  initialScenario: FeederScenario;
-  initialObjective: FeederObjective;
-  initialFairness: Fairness;
-  initialDisruption: boolean;
-  initialGuarantee: boolean;
-  initialSource: FeederGridSource;
-}) {
+export default function FeederReplay() {
   const [auth] = useState(() => getSupabase());
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
-  const [selection, setSelection] = useState({
-    scenario: initialScenario,
-    objective: initialObjective,
-    fairness: initialFairness,
-    disruption: initialDisruption,
-    guarantee: initialGuarantee,
-    source: initialSource,
-  });
-  const [request, setRequest] = useState(0);
-  const [result, setResult] = useState<{ request: number; data: Replay } | { request: number; error: string } | null>(null);
+  // Back/Forward can restore an older RSC payload while the address bar has
+  // the updated query. Next's client search params follow the restored URL.
+  const query = useSearchParams().toString();
+  const selection = useMemo(() => readSelection(query), [query]);
+  const [retry, setRetry] = useState(0);
+  const request = `${retry}:${query}`;
+  const [result, setResult] = useState<
+    { request: string; data: Replay } | { request: string; error: "unavailable" | "failed" } | null
+  >(null);
 
   useEffect(() => {
     if (!auth) {
@@ -540,7 +563,10 @@ export default function FeederReplay({ initialScenario, initialObjective, initia
     ).then(
       (data) => { if (active) setResult({ request, data }); },
       (reason: unknown) => {
-        if (active) setResult({ request, error: reason instanceof Error ? reason.message : "Unable to load the feeder replay." });
+        if (active) {
+          const unavailable = reason instanceof Error && "status" in reason && reason.status === 503;
+          setResult({ request, error: unavailable ? "unavailable" : "failed" });
+        }
       },
     );
     return () => { active = false; };
@@ -579,15 +605,21 @@ export default function FeederReplay({ initialScenario, initialObjective, initia
   const replay = !loading && result && "data" in result ? result.data : null;
   const error = !loading && result && "error" in result ? result.error : null;
 
-  function update(change: Partial<typeof selection>) {
-    const next = { ...selection, disruption: false, ...change };
+  function update(change: Partial<ReplaySelection>) {
+    // The browser updates the URL synchronously. An adjacent control click can
+    // arrive before React renders the corresponding search params.
+    const params = new URLSearchParams(window.location.search);
+    const next = { ...readSelection(params.toString()), disruption: false, ...change };
     if (next.scenario === "short-deadline") next.guarantee = false;
-    setSelection(next);
-    setRequest((n) => n + 1);
-    const query = new URLSearchParams({ scenario: next.scenario, fairness: next.fairness, source: next.source, objective: next.objective });
-    if (next.guarantee) query.set("guarantee", "true");
-    if (next.disruption) query.set("disruption", "true");
-    window.history.replaceState(null, "", `?${query}`);
+    params.set("scenario", next.scenario);
+    params.set("fairness", next.fairness);
+    params.set("source", next.source);
+    params.set("objective", next.objective);
+    if (next.guarantee) params.set("guarantee", "true");
+    else params.delete("guarantee");
+    if (next.disruption) params.set("disruption", "true");
+    else params.delete("disruption");
+    window.history.replaceState(null, "", `?${params}${window.location.hash}`);
   }
 
   const coordinatedBase = replay?.comparison.coordinated;
@@ -755,9 +787,18 @@ export default function FeederReplay({ initialScenario, initialObjective, initia
           {loading && <p role="status" className={styles.status}>Loading grid data and running the feeder comparison…</p>}
           {error && (
             <section className={styles.diagnostic} role="alert" aria-labelledby="feeder-error-title">
-              <h2 id="feeder-error-title">Grid data unavailable</h2>
-              <p>{error}</p>
-              <p><button type="button" className={styles.primaryBtn} onClick={() => setRequest((n) => n + 1)}>Retry fetch</button></p>
+              <h2 id="feeder-error-title">{error === "unavailable" ? "Grid data unavailable" : "Could not load the feeder replay"}</h2>
+              <p>{error === "unavailable"
+                ? `${sourceLabels[selection.source]} data is currently unavailable. Retry or choose another grid source.`
+                : "Retry the comparison or choose another grid source."}</p>
+              <div className={styles.errorActions}>
+                <button type="button" className={styles.primaryBtn} onClick={() => setRetry((n) => n + 1)}>Retry</button>
+                {(["live", "audited"] as const).filter((source) => source !== selection.source).map((source) => (
+                  <button key={source} type="button" className={styles.primaryBtn} onClick={() => update({ source })}>
+                    Switch to {sourceLabels[source]}
+                  </button>
+                ))}
+              </div>
             </section>
           )}
           {!loading && replay && activeCoordinated && independent && asap && !error && <>

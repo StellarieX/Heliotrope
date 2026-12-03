@@ -33,9 +33,9 @@ def feeder_replay(
 ):
     try:
         return run_replay(scenario, fairness, disruption, guarantee, source=source, objective=objective)
-    except (ProviderNotAvailable, ProviderDataInvalid) as exc:
+    except (ProviderNotAvailable, ProviderDataInvalid):
         return _err(
-            str(exc) or "Grid carbon intensity is unavailable",
+            "The selected grid data source is currently unavailable.",
             "provider_unavailable",
             503,
         )

@@ -27,4 +27,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 # under the workdir, which is re-owned below).
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /srv
 USER appuser
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]
+CMD ["sh", "/srv/scripts/start_backend.sh"]
