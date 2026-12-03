@@ -47,6 +47,7 @@ from .schedule_validator import ScheduleValidator
 from .scheduler_normalizer import SchedulerNormalizer
 from .scheduler_service import with_default_gap
 from .schedulers.asap import ASAPScheduler
+from .schedulers.base import BaseScheduler
 from .schedulers.greedy import GreedyScheduler
 
 
@@ -55,10 +56,11 @@ class CoordinationError(ValueError):
 
 
 class MultiUserCoordinator:
-    def __init__(self) -> None:
+    def __init__(self, scheduler_type: type[CoordinatedCPSATScheduler] = CoordinatedCPSATScheduler) -> None:
         self.normalizer = SchedulerNormalizer()
         self.accounting = CarbonAccountingService()
         self.validator = ScheduleValidator()
+        self.scheduler_type = scheduler_type
 
     # --- entry ------------------------------------------------------------
 
@@ -142,7 +144,7 @@ class MultiUserCoordinator:
         preferred = self._preferred_starts(solve_input)
         target_w = int(solve_input.capacity_w * request.weights.target_utilization)
         target_profile = self._target_profile(request, solve_input)
-        engine = CoordinatedCPSATScheduler(
+        engine = self.scheduler_type(
             preferred_starts=preferred,
             target_w=target_w,
             target_profile_w=target_profile,
@@ -348,7 +350,7 @@ class MultiUserCoordinator:
         config = with_default_gap(request.solver_config) or SchedulerConfig()
         if solver_time_limit is not None:
             config = config.model_copy(update={"time_limit_seconds": solver_time_limit})
-        engine = CoordinatedCPSATScheduler(
+        engine = self.scheduler_type(
             preferred_starts=preferred,
             target_w=target_w,
             target_profile_w=target_profile,
@@ -551,6 +553,9 @@ class MultiUserCoordinator:
             if active and active[0] != pref:
                 m.jobs_shifted += 1
             total_delay_min += delay_min
+            temperatures = [
+                sample.temperature_c for sample in BaseScheduler._temperature_trace(merged, job, slots)
+            ] if job.thermal is not None and placement is not None else []
             jobs_out.append(
                 ParticipantJobResult(
                     participant_id=pid, job_id=job.id, name=job.name,
@@ -558,6 +563,10 @@ class MultiUserCoordinator:
                     energy_kwh=energy, power_kw=job.power_w / 1000.0,
                     delay_minutes=delay_min, carbon_kg=stats["co2_kg"],
                     reason=self._job_reason(request, merged, job, active, pref, aggregate, target_w),
+                    load_type=job.job_type,
+                    thermal_min_c=min(temperatures) if temperatures else None,
+                    thermal_max_c=max(temperatures) if temperatures else None,
+                    thermal_trajectory_c=temperatures or None,
                 )
             )
         job_counts: dict[str, int] = {}

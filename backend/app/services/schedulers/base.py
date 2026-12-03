@@ -962,8 +962,9 @@ class BaseScheduler(ABC):
             )
         return jobs
 
+    @staticmethod
     def _temperature_trace(
-        self, scheduler_input: SchedulerInput, job: NormalizedJob, slots: dict[int, int]
+        scheduler_input: SchedulerInput, job: NormalizedJob, slots: dict[int, int]
     ) -> list[TemperatureSample]:
         """Replay the thermal trajectory for the future Gantt view (§50).
 

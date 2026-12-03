@@ -297,6 +297,10 @@ export interface CoordinationResult {
     delay_minutes: number;
     carbon_kg: number;
     reason: string;
+    load_type?: "FIXED" | "DEFERRABLE_ATOMIC" | "DEFERRABLE_INTERRUPTIBLE" | "THERMAL" | null;
+    thermal_min_c?: number | null;
+    thermal_max_c?: number | null;
+    thermal_trajectory_c?: number[] | null;
   }>;
   aggregate_profile: CoordinationAggregatePoint[];
   congestion_profile: CoordinationCongestionPoint[];
@@ -317,7 +321,8 @@ export interface CoordinationResult {
   signal_provenance: Record<string, unknown>;
 }
 
-export type FeederScenario = "shared-feeder" | "short-deadline";
+export type FeederScenario = "shared-feeder" | "short-deadline" | "campus-microgrid";
+export type FeederObjective = "carbon" | "balanced" | "cost";
 export type FeederGridSource = "live" | "audited" | "india";
 
 interface ReplayEvent {
@@ -360,6 +365,24 @@ export interface FeederTariffInfo {
   bands: Record<TariffBand, { label: string; rate_inr_per_kwh: number; adjustment: string }>;
 }
 
+export interface ReadinessFrontier {
+  points: Array<{
+    min_kwh_by_hr2: number;
+    status: "OPTIMAL" | "FEASIBLE" | "INFEASIBLE";
+    co2_kg: number | null;
+    cost_inr: number | null;
+    stranded_bays_at_hr2: number | null;
+    extra_co2_vs_zero_kg: number | null;
+    marginal_gco2_per_kwh_floor: number | null;
+    continuous_energy_fits: boolean;
+  }>;
+  max_feasible_kwh: number;
+  discrete_cliff_kwh: number;
+  discrete_usable_kwh_hr2: number;
+  continuous_headroom_kwh_hr2: number;
+  packing_note: string;
+}
+
 export interface FeederReplay {
   capacity_kw: number;
   baseline_kw: number;
@@ -367,6 +390,10 @@ export interface FeederReplay {
   required_kwh: number;
   deadline: string;
   active_plan: "coordinated" | "guaranteed";
+  objective: FeederObjective;
+  headroom_freed_kw: number | null;
+  readiness_frontier?: ReadinessFrontier;
+  thermal_comfort_band_c?: [number, number];
   carbon: {
     type: "LIVE" | "CACHED" | "AUDITED";
     label: string;

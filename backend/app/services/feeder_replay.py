@@ -18,19 +18,21 @@ import httpx
 
 from ..domain.carbon import CarbonPoint, CarbonSignal, Quality, SignalType
 from ..domain.coordination import (
-    CoordinationMode, CoordinationRequest, CoordinationWeights, FairnessMode, Participant, SharedResource,
+    CoordinationMode, CoordinationRequest, CoordinationResult, CoordinationWeights, FairnessMode, Participant, SharedResource,
 )
 from ..domain.execution import JobStatus
 from ..domain.horizon import SchedulingHorizon
-from ..domain.loads import LoadSpec, LoadType
-from ..domain.scheduling import ScheduleStatus, SchedulerConfig, SchedulerInput, SchedulerResult
+from ..domain.loads import LoadSpec, LoadType, ThermalSpec
+from ..domain.scheduling import ScheduleStatus, SchedulerConfig, SchedulerInput, SchedulerResult, TimeOfUseTariff
 from .carbon_provider import ProviderNotAvailable
+from .coordinated_cpsat import CoordinatedCPSATScheduler
 from .coordinator import MultiUserCoordinator
 from .feeder_readiness import (
     CHECKPOINT_MINUTES,
     assert_per_bay_power_limit,
     charging_cost_inr,
     compare_early_departure,
+    compute_readiness_frontier,
 )
 from .feeder_snapshot import live_meta_path, publish_snapshot, read_snapshot
 from .providers.csv_provider import CSVConfig, CSVProvider
@@ -38,10 +40,17 @@ from .receding import RecedingHorizon, RemainingInfeasible, freeze_commitment
 from .schedulers.asap import ASAPScheduler
 
 
-ReplayCase = Literal["shared-feeder", "short-deadline"]
+ReplayCase = Literal["shared-feeder", "short-deadline", "campus-microgrid"]
+ReplayObjective = Literal["carbon", "balanced", "cost"]
 GridSource = Literal["live", "audited", "india"]
 CAPACITY_KW = 20
 BASELINE_KW = 2
+CAMPUS_CAPACITY_KW = 25
+CAMPUS_BASELINE_KW = 3
+CAMPUS_THERMAL_MIN_C = 45.0
+CAMPUS_THERMAL_MAX_C = 60.0
+# A 1 INR/kWh price change counts as 5 gCO2/kWh for Balanced and 500 for Cost.
+OBJECTIVE_COST_WEIGHT: dict[ReplayObjective, float] = {"carbon": 0, "balanced": 5e-6, "cost": 5e-4}
 SLOT = timedelta(minutes=30)
 SLOT_COUNT = 12
 NESO_API_BASE = "https://api.carbonintensity.org.uk/intensity"
@@ -72,6 +81,24 @@ MPERC_PEAK_RATE_INR_PER_KWH = round(MPERC_BASE_RATE_INR_PER_KWH * 1.2, 2)
 
 _live_cache_lock = threading.Lock()
 _live_cache: tuple[datetime, float, CarbonSignal, dict] | None = None
+
+
+class CampusChargingScheduler(CoordinatedCPSATScheduler):
+    """Campus EVs deliver exactly their requested energy in rated-power slots."""
+
+    def _extra_constraints(self, model, scheduler_input, ctx) -> None:
+        super()._extra_constraints(model, scheduler_input, ctx)
+        for job in scheduler_input.jobs:
+            if job.job_type is not LoadType.DEFERRABLE_INTERRUPTIBLE:
+                continue
+            power = ctx["pw_interruptible"][job.id]
+            active = ctx["on_interruptible"][job.id]
+            for slot, watts in power.items():
+                model.Add(watts == job.max_power_w * active[slot])
+            model.Add(sum(power.values()) * job.slot_minutes == job.energy_required_wmin)
+
+
+CAMPUS_COORDINATOR = MultiUserCoordinator(CampusChargingScheduler)
 
 
 def _current_slot_start(now: datetime | None = None) -> datetime:
@@ -550,41 +577,98 @@ def replay_request(
     fairness: FairnessMode,
     *,
     guarantee: bool = False,
+    objective: ReplayObjective = "carbon",
 ) -> CoordinationRequest:
     deadline = signal.start + timedelta(hours=2 if scenario == "short-deadline" else 6)
     checkpoint = signal.start + timedelta(minutes=CHECKPOINT_MINUTES)
-    participants = [Participant(id=f"bay-{i}", name=f"Bay {i}") for i in range(1, 7)]
-    if guarantee and scenario == "shared-feeder":
-        jobs: list[LoadSpec] = []
-        for p in participants:
-            # Disjoint release/deadline at Hour 2 prevents a bay from running
-            # Stage 1 (floor) and Stage 2 (flex) in the same 30-min slot.
+    campus = scenario == "campus-microgrid"
+    participants = [
+        Participant(id=f"{'ev-bay' if campus else 'bay'}-{i}", name=f"{'EV bay' if campus else 'Bay'} {i}")
+        for i in range(1, 3 if campus else 7)
+    ]
+    # Disjoint stages prevent a bay from running both halves in the same slot.
+    stages = (
+        [("-floor", " (Hr 2 floor)", signal.start, checkpoint, 30),
+         ("-flex", " (Flex)", checkpoint, deadline, 30)]
+        if guarantee and scenario != "short-deadline"
+        else [("", "", signal.start, deadline, 60)]
+    )
+    jobs = []
+    for p in participants:
+        for suffix, label, release, end, minutes in stages:
             jobs.append(LoadSpec(
-                id=f"{p.id}-floor", participant_id=p.id, normalized_name=f"{p.name} (Hr 2 floor)",
-                category="EV charging", job_type=LoadType.DEFERRABLE_ATOMIC, power_kw=8,
-                duration_minutes=30, release_at=signal.start, deadline_at=checkpoint,
+                id=p.id + suffix, participant_id=p.id, normalized_name=p.name + label,
+                category="EV charging", power_kw=8, release_at=release, deadline_at=end,
+                job_type=LoadType.DEFERRABLE_INTERRUPTIBLE if campus else LoadType.DEFERRABLE_ATOMIC,
+                duration_minutes=None if campus else minutes,
+                energy_required_kwh=8 * minutes / 60 if campus else None,
+                min_chunk_minutes=minutes if campus else None,
             ))
-            jobs.append(LoadSpec(
-                id=f"{p.id}-flex", participant_id=p.id, normalized_name=f"{p.name} (Flex)",
-                category="EV charging", job_type=LoadType.DEFERRABLE_ATOMIC, power_kw=8,
-                duration_minutes=30, release_at=checkpoint, deadline_at=deadline,
-            ))
-    else:
-        jobs = [LoadSpec(
-            id=p.id, participant_id=p.id, normalized_name=p.name, category="EV charging",
-            job_type=LoadType.DEFERRABLE_ATOMIC, power_kw=8, duration_minutes=60,
-            release_at=signal.start, deadline_at=deadline,
-        ) for p in participants]
+    if campus:
+        campus_jobs = _campus_jobs(signal.start, deadline)
+        jobs.extend(campus_jobs)
+        participants.extend(Participant(id=job.id, name=job.normalized_name) for job in campus_jobs)
+    rates = [mperc_tod_rate_and_band(point.time)[0] for point in signal.points]
     return CoordinationRequest(
         participants=participants,
-        shared_resource=SharedResource(capacity_kw=CAPACITY_KW, timestep_minutes=30),
+        shared_resource=SharedResource(capacity_kw=CAMPUS_CAPACITY_KW if campus else CAPACITY_KW, timestep_minutes=30),
         jobs=jobs,
-        baseline_kw=[BASELINE_KW] * len(signal.points),
+        baseline_kw=[] if campus else [BASELINE_KW] * len(signal.points),
         carbon_resolution_minutes=30,
         fairness_mode=fairness,
-        weights=CoordinationWeights(congestion=0, inconvenience=0.5),
+        weights=CoordinationWeights(congestion=0, inconvenience=0.5, cost=OBJECTIVE_COST_WEIGHT[objective]),
+        tariff=TimeOfUseTariff(price_micro_per_kwh=[int(round(rate * 1_000_000)) for rate in rates]),
         solver_config=SchedulerConfig(time_limit_seconds=2),
     )
+
+
+def _campus_jobs(start: datetime, deadline: datetime) -> list[LoadSpec]:
+    # Effective half-hour heat loss includes hot-water draw. Both tank banks
+    # start near their comfort floor after morning use.
+    thermal = ThermalSpec(
+        a=0.98, b=0.14, c=0.5, max_power_kw=3, resolution_minutes=30,
+        temperature_initial_c=45.01, temperature_min_c=CAMPUS_THERMAL_MIN_C + 0.001,
+        temperature_max_c=CAMPUS_THERMAL_MAX_C - 0.001,
+    )
+    jobs = [LoadSpec(
+        id=f"geyser-{wing}", participant_id=f"geyser-{wing}", normalized_name=f"{wing.title()} geyser bank",
+        category="Water heating", job_type=LoadType.THERMAL, thermal=thermal,
+        release_at=start, deadline_at=deadline,
+    ) for wing in ("north", "south")]
+    jobs.extend(LoadSpec(
+        id=job_id, participant_id=job_id, normalized_name=name, category=category,
+        job_type=LoadType.DEFERRABLE_ATOMIC, power_kw=power, duration_minutes=60,
+        release_at=start, deadline_at=deadline,
+    ) for job_id, name, category, power in (
+        ("water-pump", "Water pump", "Pumping", 4),
+        ("hostel-laundry", "Hostel laundry", "Laundry", 2),
+    ))
+    jobs.append(LoadSpec(
+        id="lighting-lifts", participant_id="lighting-lifts", normalized_name="Lighting and lifts",
+        category="Always-on", job_type=LoadType.FIXED, power_kw=CAMPUS_BASELINE_KW,
+        release_at=start, deadline_at=deadline,
+    ))
+    return jobs
+
+
+def _verify_campus_dispatch(result: CoordinationResult, *, independent: bool = False) -> None:
+    peak_kw = result.metrics.peak_kw
+    if independent:
+        if peak_kw is None or peak_kw <= CAMPUS_CAPACITY_KW:
+            raise RuntimeError("Independent campus dispatch did not demonstrate feeder overload")
+    elif peak_kw is None or peak_kw > CAMPUS_CAPACITY_KW:
+        raise RuntimeError("Coordinated campus dispatch exceeded feeder capacity")
+    for job in result.jobs:
+        if job.load_type is LoadType.DEFERRABLE_INTERRUPTIBLE:
+            expected_kwh = 4 if job.job_id.endswith(("-floor", "-flex")) else 8
+            if job.energy_kwh != expected_kwh:
+                raise RuntimeError(f"Campus EV dispatch changed the energy target for {job.job_id}")
+        if job.load_type is LoadType.THERMAL and (
+            job.thermal_trajectory_c is None
+            or len(job.thermal_trajectory_c) != SLOT_COUNT + 1
+            or not all(CAMPUS_THERMAL_MIN_C < t < CAMPUS_THERMAL_MAX_C for t in job.thermal_trajectory_c)
+        ):
+            raise RuntimeError(f"Campus dispatch violated the thermal comfort band for {job.job_id}")
 
 
 def _allocations(result: SchedulerResult) -> dict[str, dict[int, int]]:
@@ -671,6 +755,7 @@ def _solve_replay(
     scenario: ReplayCase,
     fairness: FairnessMode,
     guarantee: bool,
+    objective: ReplayObjective,
     points_key: tuple[tuple[str, float, bool, Quality], ...],
     provenance_items: tuple[tuple[str, str | bool | None], ...],
 ) -> tuple[dict, CoordinationRequest, SchedulerInput, SchedulerResult | None]:
@@ -693,13 +778,17 @@ def _solve_replay(
     # CP-SAT uses integer intensity coefficients. Report emissions using the
     # original India readings, including any fractional component.
     accounting_intensities = [point.gco2_per_kwh for point in points] if provenance.get("zone") == INDIA_ZONE else None
-    request = replay_request(signal, scenario, fairness, guarantee=False)
+    request = replay_request(signal, scenario, fairness, objective=objective)
+    campus = scenario == "campus-microgrid"
+    coordinator = CAMPUS_COORDINATOR if campus else COORDINATOR
+    capacity_kw = request.shared_resource.capacity_kw
+    baseline_kw = CAMPUS_BASELINE_KW if campus else BASELINE_KW
     horizon = SchedulingHorizon.create(signal.start, signal.end, signal.resolution_minutes)
     independent_request = request.model_copy(update={"coordination_mode": CoordinationMode.INDEPENDENT})
-    independent = COORDINATOR.coordinate(
+    independent = coordinator.coordinate(
         independent_request, signal, horizon=horizon, accounting_intensities=accounting_intensities,
     )
-    coordinated, solved, merged = COORDINATOR.coordinate_detailed(
+    coordinated, solved, merged = coordinator.coordinate_detailed(
         request, signal, horizon=horizon, accounting_intensities=accounting_intensities,
     )
     if solved is not None:
@@ -717,7 +806,7 @@ def _solve_replay(
         for i, watts in enumerate(asap.slot_load_w)
     ) if asap.status in FEASIBLE else None
     asap_cost_inr = (
-        charging_cost_inr(asap_profile_kw, BASELINE_KW, rates_inr, 30)
+        charging_cost_inr(asap_profile_kw, baseline_kw, rates_inr, 30)
         if asap_profile_kw
         else None
     )
@@ -725,13 +814,20 @@ def _solve_replay(
     guaranteed_res = None
     solved_guaranteed = None
     merged_guaranteed = None
-    if scenario == "shared-feeder":
-        guaranteed_request = replay_request(signal, scenario, fairness, guarantee=True)
-        guaranteed_res, solved_guaranteed, merged_guaranteed = COORDINATOR.coordinate_detailed(
+    if scenario == "shared-feeder" or (campus and guarantee):
+        guaranteed_request = replay_request(signal, scenario, fairness, guarantee=True, objective=objective)
+        guaranteed_res, solved_guaranteed, merged_guaranteed = coordinator.coordinate_detailed(
             guaranteed_request, signal, horizon=horizon, accounting_intensities=accounting_intensities,
         )
         if solved_guaranteed is not None:
             assert_per_bay_power_limit(merged_guaranteed, _allocations(solved_guaranteed))
+
+    if campus:
+        _verify_campus_dispatch(independent, independent=True)
+        if coordinated.status in FEASIBLE:
+            _verify_campus_dispatch(coordinated)
+        if guaranteed_res is not None and guaranteed_res.status in FEASIBLE:
+            _verify_campus_dispatch(guaranteed_res)
 
     ind_profile_kw = [point.total_kw for point in independent.aggregate_profile]
     coord_profile_kw = [point.total_kw for point in coordinated.aggregate_profile]
@@ -748,10 +844,10 @@ def _solve_replay(
             "cost_inr": asap_cost_inr,
         },
         "costs_inr": {
-            "independent": charging_cost_inr(ind_profile_kw, BASELINE_KW, rates_inr, 30) if ind_profile_kw else None,
+            "independent": charging_cost_inr(ind_profile_kw, baseline_kw, rates_inr, 30) if ind_profile_kw else None,
             "asap": asap_cost_inr,
-            "coordinated": charging_cost_inr(coord_profile_kw, BASELINE_KW, rates_inr, 30) if coord_profile_kw else None,
-            "guaranteed": charging_cost_inr(guar_profile_kw, BASELINE_KW, rates_inr, 30) if guar_profile_kw else None,
+            "coordinated": charging_cost_inr(coord_profile_kw, baseline_kw, rates_inr, 30) if coord_profile_kw else None,
+            "guaranteed": charging_cost_inr(guar_profile_kw, baseline_kw, rates_inr, 30) if guar_profile_kw else None,
         },
         "solver": (
             (solved_guaranteed if guarantee and solved_guaranteed is not None else solved).solver.model_dump(mode="json")
@@ -780,11 +876,22 @@ def _solve_replay(
         if scenario == "shared-feeder"
         else None
     )
+    active = guaranteed_res if guarantee and guaranteed_res is not None else coordinated
+    active_peak = active.metrics.peak_kw
+    independent_peak = independent.metrics.peak_kw
     payload = {
-        "capacity_kw": CAPACITY_KW, "baseline_kw": BASELINE_KW, "slot_minutes": 30,
-        "required_kwh": sum(job.power_kw * job.duration_minutes / 60 for job in request.jobs),
+        "capacity_kw": capacity_kw, "baseline_kw": baseline_kw, "slot_minutes": 30,
+        "required_kwh": sum(
+            job.energy_required_kwh if job.energy_required_kwh is not None else job.power_kw * job.duration_minutes / 60
+            for job in request.jobs if job.job_type in (LoadType.DEFERRABLE_ATOMIC, LoadType.DEFERRABLE_INTERRUPTIBLE)
+        ),
         "deadline": request.jobs[0].deadline_at,
         "active_plan": "guaranteed" if guarantee and guaranteed_res is not None else "coordinated",
+        "objective": objective,
+        "headroom_freed_kw": (
+            round(independent_peak - active_peak, 2)
+            if independent_peak is not None and active_peak is not None and active.status in FEASIBLE else None
+        ),
         "carbon": provenance,
         "tariff": tariff_metadata(),
         "slots": [
@@ -800,7 +907,11 @@ def _solve_replay(
         "diagnostic": diagnostic,
         "early_departure": early_departure,
     }
-    if guarantee and guaranteed_res is not None and merged_guaranteed is not None and solved_guaranteed is not None:
+    if scenario == "shared-feeder":
+        payload["readiness_frontier"] = compute_readiness_frontier(merged, rates_inr, accounting_intensities)
+    if campus:
+        payload["thermal_comfort_band_c"] = [CAMPUS_THERMAL_MIN_C, CAMPUS_THERMAL_MAX_C]
+    if guarantee and guaranteed_res is not None and merged_guaranteed is not None:
         return payload, guaranteed_request, merged_guaranteed, solved_guaranteed
     return payload, request, merged, solved
 
@@ -811,6 +922,7 @@ def run_replay(
     disruption: bool = False,
     guarantee: bool = False,
     source: GridSource = "live",
+    objective: ReplayObjective = "carbon",
 ) -> dict:
     signal, provenance = replay_signal(source=source)
     points_key = tuple(
@@ -819,7 +931,7 @@ def run_replay(
     )
     provenance_items = tuple(sorted(provenance.items()))
     payload, request, merged, solved = _solve_replay(
-        scenario, fairness, guarantee, points_key, provenance_items
+        scenario, fairness, guarantee, objective, points_key, provenance_items
     )
-    recovery = _recover(request, merged, solved) if disruption and solved is not None else None
+    recovery = _recover(request, merged, solved) if disruption and scenario != "campus-microgrid" and solved is not None else None
     return {**payload, "recovery": recovery}

@@ -657,3 +657,99 @@ def test_concurrent_publications_keep_newest_window_and_matching_digest(client):
     assert cached.start == DEC1_16Z_START
     assert cached.points[0].gco2_per_kwh == 128
     assert cached.points[0].is_forecast
+
+
+def test_readiness_frontier_proves_discrete_packing_cliff(client):
+    feeder_replay.fetch_audited_snapshot(feeder_replay.AUDITED_CSV)
+    response = client.get("/api/v1/coordination/replay?source=audited")
+    assert response.status_code == 200
+    replay = response.json()
+    frontier = replay["readiness_frontier"]
+    assert frontier["max_feasible_kwh"] == 4
+    assert frontier["discrete_cliff_kwh"] == 6
+    assert frontier["discrete_usable_kwh_hr2"] == 32
+    assert frontier["continuous_headroom_kwh_hr2"] == 36
+    assert replay["headroom_freed_kw"] == 32
+    points = frontier["points"]
+    assert [point["min_kwh_by_hr2"] for point in points] == [0, 2, 4, 6, 8]
+    assert [point["status"] for point in points] == ["OPTIMAL"] * 3 + ["INFEASIBLE"] * 2
+    assert [point["continuous_energy_fits"] for point in points] == [True] * 4 + [False]
+    assert [point["stranded_bays_at_hr2"] for point in points] == [6, 6, 0, None, None]
+    # Independent lower bound: allocate each floor's total early energy in the
+    # cheapest early slots, then buy the rest at the globally cleanest slots.
+    early, late = [sorted(
+        slot["gco2_per_kwh"] for slot in window for _ in range(4)
+    ) for window in (replay["slots"][:4], replay["slots"][4:])]
+    for point in points[:3]:
+        floor = point["min_kwh_by_hr2"]
+        early_blocks = 6 * floor // 2
+        expected_co2 = 2 * (sum(early[:early_blocks]) + sum(late[:24 - early_blocks])) / 1000
+        assert point["co2_kg"] == pytest.approx(expected_co2)
+        assert point["extra_co2_vs_zero_kg"] == pytest.approx(expected_co2 - points[0]["co2_kg"])
+        expected_marginal = round((expected_co2 - points[0]["co2_kg"]) * 1000 / floor, 1) if floor else None
+        assert point["marginal_gco2_per_kwh_floor"] == expected_marginal
+    for point in points[3:]:
+        for field in ("co2_kg", "cost_inr", "extra_co2_vs_zero_kg", "marginal_gco2_per_kwh_floor"):
+            assert point[field] is None
+
+
+def test_objective_cost_reduces_mperc_spend_with_valid_cp_sat_objective(client):
+    results = {}
+    for objective in ("carbon", "balanced", "cost"):
+        response = client.get(f"/api/v1/coordination/replay?objective={objective}")
+        assert response.status_code == 200
+        replay = response.json()
+        assert replay["objective"] == objective
+        comparison = replay["comparison"]
+        # CP-SAT rejects int64 overflow as MODEL_INVALID. Both models must
+        # return proven optima at every weight, with the same hard constraints.
+        for plan in ("coordinated", "guaranteed"):
+            assert comparison[plan]["solver_status"] == comparison[plan]["status"] == "OPTIMAL"
+            assert comparison[plan]["metrics"]["capacity_violations"] == 0
+            assert comparison[plan]["metrics"]["total_energy_kwh"] == 48
+        results[objective] = comparison
+    pure_cost = {objective: result["costs_inr"]["coordinated"] for objective, result in results.items()}
+    assert pure_cost["cost"] < pure_cost["carbon"]
+    assert pure_cost["cost"] <= pure_cost["balanced"] <= pure_cost["carbon"]
+    assert results["balanced"]["costs_inr"]["guaranteed"] < results["carbon"]["costs_inr"]["guaranteed"]
+    guarantee_penalty = (
+        results["balanced"]["guaranteed"]["metrics"]["total_co2_kg"]
+        - results["carbon"]["guaranteed"]["metrics"]["total_co2_kg"]
+    )
+    assert 0 <= guarantee_penalty < 0.05
+    assert client.get("/api/v1/coordination/replay?objective=unknown").status_code == 422
+
+
+@pytest.mark.parametrize("guarantee", [False, True])
+def test_campus_microgrid_joint_dispatch(client, guarantee):
+    response = client.get(f"/api/v1/coordination/replay?scenario=campus-microgrid&guarantee={str(guarantee).lower()}")
+    assert response.status_code == 200
+    replay = response.json()
+    assert replay["capacity_kw"] == 25
+    assert replay["baseline_kw"] == 3
+    assert replay["active_plan"] == ("guaranteed" if guarantee else "coordinated")
+    assert "readiness_frontier" not in replay
+    independent = replay["comparison"]["independent"]
+    active = replay["comparison"][replay["active_plan"]]
+    assert independent["metrics"]["peak_kw"] > 25 >= active["metrics"]["peak_kw"]
+    assert active["status"] in ("OPTIMAL", "FEASIBLE")
+    assert replay["headroom_freed_kw"] == pytest.approx(round(independent["metrics"]["peak_kw"] - active["metrics"]["peak_kw"], 2))
+    for result in (independent, active):
+        assert {job["load_type"] for job in result["jobs"]} == {"DEFERRABLE_INTERRUPTIBLE", "THERMAL", "DEFERRABLE_ATOMIC"}
+        assert all(slot["baseline_kw"] == 3 for slot in result["aggregate_profile"])
+        for job in result["jobs"]:
+            if job["load_type"] == "THERMAL":
+                temperatures = job["thermal_trajectory_c"]
+                assert len(temperatures) == len(replay["slots"]) + 1
+                assert 45 < min(temperatures) == job["thermal_min_c"]
+                assert 60 > max(temperatures) == job["thermal_max_c"]
+            if job["load_type"] == "DEFERRABLE_INTERRUPTIBLE":
+                assert job["power_kw"] == 8
+                stage = guarantee and result is active
+                assert job["energy_kwh"] == (4 if stage else 8)
+                if stage:
+                    checkpoint = replay["slots"][4]["timestamp"]
+                    if job["job_id"].endswith("-floor"):
+                        assert job["scheduled_end"] <= checkpoint
+                    else:
+                        assert job["scheduled_start"] >= checkpoint

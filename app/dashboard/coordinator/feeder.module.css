@@ -251,6 +251,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+  max-width: 100%;
 }
 
 .controls legend,
@@ -339,7 +340,7 @@
 
 .readout {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.75rem;
 }
 
@@ -386,6 +387,7 @@
 .strandedText { color: var(--red); font-weight: 500; }
 
 .panel,
+.frontier,
 .departure,
 .matrix,
 .plotPanel {
@@ -668,6 +670,60 @@
   background: var(--surface);
 }
 
+.dispatch:only-child { grid-column: 1 / -1; }
+
+.loadTag {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--rule);
+  font-size: 0.75rem;
+  color: var(--muted-strong);
+}
+.loadTag[data-type="THERMAL"] { color: var(--amber); }
+.loadTag[data-type="DEFERRABLE_INTERRUPTIBLE"] { color: var(--sky); }
+
+.frontierBars {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(0.35rem, 2vw, 1rem);
+  max-width: 30rem;
+  margin: 1rem 0;
+  font-size: 0.76rem;
+  color: var(--muted-strong);
+  text-align: center;
+}
+.frontierTrack {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  height: 3.5rem;
+  margin-bottom: 0.35rem;
+  border-bottom: 1px solid var(--rule);
+}
+.frontierTrack i {
+  width: 60%;
+  border-radius: 0.2rem 0.2rem 0 0;
+  background: var(--sky);
+}
+.frontierTrack .frontierKnee { background: var(--lime); }
+.frontierTrack .frontierUnavailable {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--red);
+  font-size: 1.25rem;
+  font-style: normal;
+}
+.frontierNote {
+  margin-top: 0.65rem;
+  color: var(--muted-strong);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+.frontierNote strong { color: var(--red); }
+
 .disruption {
   border-color: rgba(190, 242, 100, 0.22);
   background: rgba(190, 242, 100, 0.03);
@@ -733,8 +789,17 @@
   .userChip { display: none; }
   .routeTag { display: none; }
   .segmented { border-radius: 1rem; width: 100%; }
+  .objectives button { padding-inline: 0.6rem; }
+  .selectInput { max-width: 100%; }
   .readout { grid-template-columns: minmax(0, 1fr); }
   .chart, .times, .carbon, .tariff { margin-left: 1.5rem; }
   .data table { font-size: 0.75rem; }
+  .frontier .frontierDetail { display: none; }
+  .frontier :is(th, td),
+  .dispatch :is(th, td) {
+    padding-inline-end: 0.4rem;
+    white-space: normal;
+  }
+  .dispatch .loadTag { padding-inline: 0.25rem; }
   .times span:nth-child(4n+3) { visibility: hidden; }
 }

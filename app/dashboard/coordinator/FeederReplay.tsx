@@ -8,13 +8,21 @@ import type {
   CoordinationResult,
   EarlyDeparture,
   FeederGridSource,
+  FeederObjective,
   FeederReplay as Replay,
   FeederScenario,
+  ReadinessFrontier,
 } from "@/lib/api/types";
 import { getSupabase, onAuthStateChanged, signOut, type User } from "../../../lib/supabase";
 import styles from "./feeder.module.css";
 
 type Fairness = "AVG" | "MAX";
+
+const objectiveLabels: Record<FeederObjective, string> = {
+  carbon: "Minimize CO₂",
+  balanced: "Balanced",
+  cost: "Minimize MPERC ₹",
+};
 
 function clock(value: string | null) {
   return value ? new Date(value).toISOString().slice(11, 16) : "—";
@@ -67,7 +75,7 @@ function carbonTypeLabel({ type, zone }: Replay["carbon"]) {
 
 const departurePlans = {
   asap: { label: "Centralized ASAP", color: styles.asap },
-  coordinated: { label: "Pure carbon-aware CP-SAT", color: styles.coordinated },
+  coordinated: { label: "Pure CP-SAT", color: styles.coordinated },
   guaranteed: { label: "Minimum-charge guarantee CP-SAT", color: styles.revised },
 };
 
@@ -195,7 +203,7 @@ function DepartureComparison({ departure, slotMinutes, slotCount, targetKwh }: {
       </div>
       <p className={styles.guaranteeCost}>
         {readinessCost !== null && <>
-          Carbon cost of readiness: <strong>{readinessCost >= 0 ? `+${fixed(readinessCost, 3)}` : fixed(readinessCost, 3)} kg CO₂</strong> ({Math.round(readinessCost * 1000)} gCO₂) vs. pure carbon-aware scheduling
+          Carbon cost of readiness: <strong>{signedKg(readinessCost)} CO₂</strong> vs. the pausable carbon-only reference
         </>}
         {co2Saved !== null && costSaved !== null && <>
           {" · "}
@@ -205,6 +213,56 @@ function DepartureComparison({ departure, slotMinutes, slotCount, targetKwh }: {
           {" vs. centralized ASAP"}
         </>}
         .
+      </p>
+    </section>
+  );
+}
+
+function FrontierPanel({ frontier }: { frontier: ReadinessFrontier }) {
+  const scale = Math.max(1, ...frontier.points.map((point) => point.co2_kg ?? 0));
+  return (
+    <section className={styles.frontier} aria-labelledby="frontier-title">
+      <h2 id="frontier-title">Readiness-Carbon Pareto Frontier</h2>
+      <p className={styles.panelDesc}>Charging CO₂ at each per-bay Hour 2 floor, solved in 15-minute slots.</p>
+      <div className={styles.frontierBars} aria-hidden="true">
+        {frontier.points.map((point) => (
+          <div key={point.min_kwh_by_hr2}>
+            <span className={styles.frontierTrack}>
+              {point.co2_kg === null
+                ? <i className={styles.frontierUnavailable}>×</i>
+                : <i className={point.min_kwh_by_hr2 === frontier.max_feasible_kwh ? styles.frontierKnee : undefined}
+                    style={{ height: `${point.co2_kg / scale * 100}%` }} />}
+            </span>
+            {point.min_kwh_by_hr2} kWh
+          </div>
+        ))}
+      </div>
+      <div className={styles.tableScroll}>
+        <table aria-label="Hour 2 readiness floors">
+          <thead><tr>
+            <th scope="col">Floor</th><th scope="col">Solver status</th><th scope="col">CO₂ (kg)</th>
+            <th scope="col">Cost</th><th scope="col" className={styles.frontierDetail}>Stranded bays</th>
+            <th scope="col" className={styles.frontierDetail}>Δ CO₂ (kg)</th>
+            <th scope="col" className={styles.frontierDetail}>Δ gCO₂/kWh of floor</th>
+          </tr></thead>
+          <tbody>{frontier.points.map((point) => (
+            <tr key={point.min_kwh_by_hr2}>
+              <th scope="row">{point.min_kwh_by_hr2} kWh</th>
+              <td className={point.status === "INFEASIBLE" ? styles.strandedText : styles.readyText}>
+                {point.status === "INFEASIBLE" ? "PROVEN INFEASIBLE" : point.status}
+                {point.min_kwh_by_hr2 === frontier.max_feasible_kwh && " · feasible knee"}
+              </td>
+              <td>{fixed(point.co2_kg, 3)}</td><td>{inr(point.cost_inr)}</td>
+              <td className={styles.frontierDetail}>{point.stranded_bays_at_hr2 ?? "—"}</td>
+              <td className={styles.frontierDetail}>{fixed(point.extra_co2_vs_zero_kg, 3)}</td>
+              <td className={styles.frontierDetail}>{fixed(point.marginal_gco2_per_kwh_floor)}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <p className={styles.frontierNote}>
+        <strong>{frontier.discrete_cliff_kwh} kWh discrete packing cliff.</strong>{" "}
+        {frontier.discrete_usable_kwh_hr2} kWh discrete vs. {frontier.continuous_headroom_kwh_hr2} kWh continuous. {frontier.packing_note}
       </p>
     </section>
   );
@@ -243,7 +301,7 @@ function ComparisonMatrix({ replay }: { replay: Replay }) {
       cost: comparison.costs_inr.asap,
     },
     {
-      name: "Pure carbon-aware CP-SAT",
+      name: `Pure CP-SAT (${objectiveLabels[replay.objective]})`,
       peak: comparison.coordinated.metrics.peak_kw,
       overloadMin: comparison.coordinated.metrics.capacity_violations * slotMin,
       minHr2: coordPlan?.min_kwh_at_checkpoint ?? null,
@@ -407,7 +465,7 @@ function FeederChart({ replay, activeCoordinated, activeLabel, usingGuarantee }:
                 <th scope="col">ToD ₹/kWh</th>
                 <th scope="col">Indep.</th>
                 <th scope="col">ASAP</th>
-                <th scope="col">Pure carbon</th>
+                <th scope="col">Pure CP-SAT</th>
                 {guaranteed.length > 0 && <th scope="col">Guarantee</th>}
                 {revised.length > 0 && <th scope="col">Replanned</th>}
               </tr>
@@ -432,8 +490,9 @@ function FeederChart({ replay, activeCoordinated, activeLabel, usingGuarantee }:
   );
 }
 
-export default function FeederReplay({ initialScenario, initialFairness, initialDisruption, initialGuarantee, initialSource }: {
+export default function FeederReplay({ initialScenario, initialObjective, initialFairness, initialDisruption, initialGuarantee, initialSource }: {
   initialScenario: FeederScenario;
+  initialObjective: FeederObjective;
   initialFairness: Fairness;
   initialDisruption: boolean;
   initialGuarantee: boolean;
@@ -447,6 +506,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
 
   const [selection, setSelection] = useState({
     scenario: initialScenario,
+    objective: initialObjective,
     fairness: initialFairness,
     disruption: initialDisruption,
     guarantee: initialGuarantee,
@@ -476,6 +536,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
       selection.disruption,
       selection.guarantee,
       selection.source,
+      selection.objective,
     ).then(
       (data) => { if (active) setResult({ request, data }); },
       (reason: unknown) => {
@@ -518,19 +579,14 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
   const replay = !loading && result && "data" in result ? result.data : null;
   const error = !loading && result && "error" in result ? result.error : null;
 
-  function update(
-    scenario: FeederScenario,
-    fairness: Fairness,
-    disruption = false,
-    guarantee = selection.guarantee,
-    source = selection.source,
-  ) {
-    const nextGuarantee = scenario === "short-deadline" ? false : guarantee;
-    setSelection({ scenario, fairness, disruption, guarantee: nextGuarantee, source });
+  function update(change: Partial<typeof selection>) {
+    const next = { ...selection, disruption: false, ...change };
+    if (next.scenario === "short-deadline") next.guarantee = false;
+    setSelection(next);
     setRequest((n) => n + 1);
-    const query = new URLSearchParams({ scenario, fairness, source });
-    if (nextGuarantee) query.set("guarantee", "true");
-    if (disruption) query.set("disruption", "true");
+    const query = new URLSearchParams({ scenario: next.scenario, fairness: next.fairness, source: next.source, objective: next.objective });
+    if (next.guarantee) query.set("guarantee", "true");
+    if (next.disruption) query.set("disruption", "true");
     window.history.replaceState(null, "", `?${query}`);
   }
 
@@ -562,6 +618,8 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
   const readinessCost = replay?.early_departure?.carbon_cost_of_readiness_kg ?? replay?.early_departure?.guarantee_extra_co2_kg ?? null;
 
   const activeSourceType = replay?.carbon.type ?? (selection.source === "live" ? "LIVE" : "AUDITED");
+  const campus = selection.scenario === "campus-microgrid";
+  const comfortBand = replay?.thermal_comfort_band_c;
 
   return (
     <main className={styles.shell}>
@@ -615,7 +673,9 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
             <p className={styles.eyebrow}>Shared feeder · coordination</p>
             <h1>Shared feeder coordinator</h1>
             <p className={styles.heroDesc}>
-              Six 8 kW charging bays share a 20 kW feeder (2 kW background demand, 18 kW charging headroom). Compare independent herding, pure carbon scheduling, the Hour-2 minimum-charge guarantee, and missed-start recovery on the selected grid data.
+              {campus
+                ? "Two EV bays, two geyser banks, a water pump, and a laundry share a 25 kW hostel feeder with 3 kW reserved for lighting and lifts."
+                : "Six 8 kW charging bays share a 20 kW feeder with 2 kW of background demand. Compare independent charging, coordinated schedules, and missed-start recovery on the selected grid data."}
             </p>
           </div>
           <div className={styles.context}>
@@ -640,31 +700,42 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
         </section>
 
         <div className={styles.controls}>
-          <label>Scenario
+          <label><span id="feeder-scenario-label">Scenario</span>
             <select
               className={styles.selectInput}
+              aria-labelledby="feeder-scenario-label"
               value={selection.scenario}
               disabled={loading}
-              onChange={(e) => update(e.target.value === "short-deadline" ? "short-deadline" : "shared-feeder", selection.fairness)}
+              onChange={(e) => update({ scenario: e.target.value as FeederScenario })}
             >
               <option value="shared-feeder">Shared charging (6 h)</option>
               <option value="short-deadline">All bays due in two hours</option>
+              <option value="campus-microgrid">Campus hostel feeder (mixed loads)</option>
             </select>
           </label>
           <fieldset disabled={loading}>
             <legend>Grid data</legend>
             <div className={styles.segmented}>
-              <button type="button" aria-pressed={selection.source === "live"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "live")}>Live NESO now</button>
-              <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "audited")}>Audited Dec 1 actuals</button>
-              <button type="button" aria-pressed={selection.source === "india"} onClick={() => update(selection.scenario, selection.fairness, selection.disruption, selection.guarantee, "india")}>India Western Grid (IN-WE)</button>
+              <button type="button" aria-pressed={selection.source === "live"} onClick={() => update({ source: "live", disruption: selection.disruption })}>Live NESO now</button>
+              <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update({ source: "audited", disruption: selection.disruption })}>Audited Dec 1 actuals</button>
+              <button type="button" aria-pressed={selection.source === "india"} onClick={() => update({ source: "india", disruption: selection.disruption })}>India Western Grid (IN-WE)</button>
             </div>
           </fieldset>
-          {selection.scenario === "shared-feeder" && (
+          <fieldset disabled={loading}>
+            <legend>Objective</legend>
+            <div className={`${styles.segmented} ${styles.objectives}`}>
+              {(["carbon", "balanced", "cost"] as const).map((objective) => (
+                <button key={objective} type="button" aria-pressed={selection.objective === objective}
+                  onClick={() => update({ objective })}>{objectiveLabels[objective]}</button>
+              ))}
+            </div>
+          </fieldset>
+          {selection.scenario !== "short-deadline" && (
             <fieldset disabled={loading}>
               <legend>Readiness policy</legend>
               <div className={styles.segmented}>
-                <button type="button" aria-pressed={!selection.guarantee} onClick={() => update(selection.scenario, selection.fairness, false, false)}>Pure carbon-aware</button>
-                <button type="button" aria-pressed={selection.guarantee} onClick={() => update(selection.scenario, selection.fairness, false, true)}>Minimum-charge guarantee</button>
+                <button type="button" aria-pressed={!selection.guarantee} onClick={() => update({ guarantee: false })}>Pure</button>
+                <button type="button" aria-pressed={selection.guarantee} onClick={() => update({ guarantee: true })}>Minimum-charge guarantee</button>
               </div>
             </fieldset>
           )}
@@ -674,8 +745,8 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
           <fieldset disabled={loading}>
             <legend>Fairness objective</legend>
             <div className={styles.segmented}>
-              <button type="button" aria-pressed={selection.fairness === "MAX"} onClick={() => update(selection.scenario, "MAX")}>Worst-case delay</button>
-              <button type="button" aria-pressed={selection.fairness === "AVG"} onClick={() => update(selection.scenario, "AVG")}>Average delay</button>
+              <button type="button" aria-pressed={selection.fairness === "MAX"} onClick={() => update({ fairness: "MAX" })}>Worst-case delay</button>
+              <button type="button" aria-pressed={selection.fairness === "AVG"} onClick={() => update({ fairness: "AVG" })}>Average delay</button>
             </div>
           </fieldset>
         </details>
@@ -691,13 +762,18 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
           )}
           {!loading && replay && activeCoordinated && independent && asap && !error && <>
             <div className={styles.readout}>
-              <div><span>Independent peak</span><strong>{fixed(independent.metrics.peak_kw, 0)} kW</strong><small className={styles.limit}>{independent.metrics.capacity_violations * replay.slot_minutes} minutes over limit</small></div>
-              <div><span>Coordinated peak</span><strong>{hasPlan ? `${fixed(activeCoordinated.metrics.peak_kw, 0)} kW` : "—"}</strong><small>{hasPlan ? `${activeCoordinated.metrics.capacity_violations * replay.slot_minutes} minutes over limit` : activeCoordinated.status}</small></div>
+              <div><span>Independent peak</span><strong>{independent.metrics.peak_kw} kW</strong><small className={styles.limit}>{independent.metrics.capacity_violations * replay.slot_minutes} minutes over limit</small></div>
+              <div><span>Coordinated peak</span><strong>{hasPlan ? `${activeCoordinated.metrics.peak_kw} kW` : "—"}</strong><small>{hasPlan ? `${activeCoordinated.metrics.capacity_violations * replay.slot_minutes} minutes over limit` : activeCoordinated.status}</small></div>
+              {replay.headroom_freed_kw != null && <div>
+                <span>Feeder headroom freed</span><strong>{replay.headroom_freed_kw} kW</strong><small>Peak demand avoided</small>
+              </div>}
+              {!campus && (
               <div>
                 <span>Hour-2 readiness (≥ 4 kWh)</span>
                 <strong>{readyBays === null ? "—" : `${readyBays} / ${replay.early_departure?.bays.length ?? 6} bays`}</strong>
                 <small>{activeDepPlan?.stranded_bays_at_checkpoint != null ? `${activeDepPlan.stranded_bays_at_checkpoint} stranded at Hour 2` : "All bays due at Hour 2"}</small>
               </div>
+              )}
               <div>
                 <span>Delta vs. ASAP</span>
                 <strong className={styles.deltaValue}>
@@ -707,7 +783,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
                 </strong>
                 <small>
                   {usingGuarantee && readinessCost !== null
-                    ? `Readiness cost: ${signedKg(readinessCost)} CO₂ vs. pure carbon`
+                    ? `Readiness cost: ${signedKg(readinessCost)} CO₂ vs. pausable reference`
                     : `${carbonTypeLabel(replay.carbon)} · ${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC`}
                 </small>
               </div>
@@ -718,6 +794,7 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
               {replay.diagnostic ? <p>The bays need <strong>{replay.required_kwh} kWh</strong> by {clock(replay.deadline)} UTC. The feeder can supply at most <strong>{replay.diagnostic.available_kwh} kWh</strong> to the bays in that window. A {replay.diagnostic.extension_minutes}-minute extension returned <strong>{replay.diagnostic.retest_status.toLowerCase()}</strong>.</p> : <p>{activeCoordinated.reason}</p>}
             </section>}
 
+            {replay.readiness_frontier && <FrontierPanel frontier={replay.readiness_frontier} />}
             {replay.early_departure && <DepartureComparison
               departure={replay.early_departure}
               slotMinutes={replay.slot_minutes}
@@ -728,28 +805,45 @@ export default function FeederReplay({ initialScenario, initialFairness, initial
             <FeederChart
               replay={replay}
               activeCoordinated={activeCoordinated}
-              activeLabel={usingGuarantee ? "Minimum-charge guarantee" : "Pure carbon-aware"}
+              activeLabel={usingGuarantee ? "Minimum-charge guarantee" : objectiveLabels[replay.objective]}
               usingGuarantee={usingGuarantee}
             />
             <div className={styles.lower}>
               <section className={styles.dispatch} aria-labelledby="feeder-plan-title">
                 <div className={styles.plotHeader}>
-                  <h2 id="feeder-plan-title">{usingGuarantee ? "Charging plan (2-stage guarantee)" : "Charging plan"}</h2>
+                  <h2 id="feeder-plan-title">{campus ? "Campus dispatch" : usingGuarantee ? "Charging plan (2-stage guarantee)" : "Charging plan"}</h2>
                   {hasPlan && <span className={styles.solver}>{activeCoordinated.solver_status}{solver?.solve_time_ms != null ? ` · ${solver.solve_time_ms} ms` : ""}{solver?.relative_gap != null ? ` · ${(100 * solver.relative_gap).toFixed(2)}% gap` : ""}</span>}
                 </div>
-                <p>{replay.required_kwh} kWh across six bays. Background demand is {replay.baseline_kw} kW. All charges are due by {clock(replay.deadline)} UTC ({clockIst(replay.deadline)} IST).</p>
+                {campus && comfortBand
+                  ? <p>{replay.baseline_kw} kW of fixed lighting and lifts. {hasPlan && <>Both geyser banks stayed within the verified {comfortBand[0]}–{comfortBand[1]}°C comfort band.</>}</p>
+                  : <p>{replay.required_kwh} kWh across six bays. Background demand is {replay.baseline_kw} kW. All charges are due by {clock(replay.deadline)} UTC ({clockIst(replay.deadline)} IST).</p>}
                 {hasPlan && <div className={styles.tableScroll}><table>
-                  <thead><tr><th scope="col">Bay / stage</th><th scope="col">Charge window (UTC)</th><th scope="col">Delay vs. ASAP</th></tr></thead>
+                  <thead><tr>
+                    <th scope="col">{campus ? "Load" : "Bay / stage"}</th>
+                    {campus && <th scope="col">Class</th>}
+                    <th scope="col">{campus ? "Dispatch window (UTC)" : "Charge window (UTC)"}</th>
+                    <th scope="col">{campus ? "Temperature range" : "Delay vs. ASAP"}</th>
+                  </tr></thead>
                   <tbody>{activeCoordinated.jobs.map((job) => {
                     const change = recovery && "changes" in recovery ? recovery.changes.find((item) => item.job_id === job.job_id) : undefined;
-                    return <tr key={job.job_id}><th scope="row">{bay(job.job_id)}</th><td>{clock(change?.new_start ?? job.scheduled_start)}–{clock(change?.new_end ?? job.scheduled_end)}</td><td>{change ? "Replanned" : `${job.delay_minutes} min`}</td></tr>;
+                    const thermal = job.load_type === "THERMAL";
+                    return <tr key={job.job_id}>
+                      <th scope="row">{campus ? job.name : bay(job.job_id)}</th>
+                      {campus && <td><span className={styles.loadTag} data-type={job.load_type}>
+                        {thermal ? "Thermal 45–60°C" : job.load_type === "DEFERRABLE_INTERRUPTIBLE" ? "EV" : "Atomic"}
+                      </span></td>}
+                      <td>{clock(change?.new_start ?? job.scheduled_start)}–{clock(change?.new_end ?? job.scheduled_end)}</td>
+                      <td>{campus
+                        ? thermal ? `${fixed(job.thermal_min_c, 3)}–${fixed(job.thermal_max_c, 3)}°C` : "—"
+                        : change ? "Replanned" : `${job.delay_minutes} min`}</td>
+                    </tr>;
                   })}</tbody>
                 </table></div>}
               </section>
-              {hasPlan && <section className={styles.disruption} aria-labelledby="feeder-recovery-title">
+              {hasPlan && !campus && <section className={styles.disruption} aria-labelledby="feeder-recovery-title">
                 <h2 id="feeder-recovery-title">Missed-start recovery</h2>
                 <p>Replay a charger failing to start under the active policy. See which bays move and which keep their committed slots.</p>
-                <button type="button" className={styles.primaryBtn} onClick={() => update(selection.scenario, selection.fairness, !recovery)}>{recovery ? "Reset replay" : "Simulate missed start"}</button>
+                <button type="button" className={styles.primaryBtn} onClick={() => update({ disruption: !recovery })}>{recovery ? "Reset replay" : "Simulate missed start"}</button>
                 {recovery && <div className={styles.event} role="status">
                   <strong>{bay(recovery.job_id)} missed its {clock(recovery.missed_start)} UTC start.</strong>
                   {"changes" in recovery ? <>

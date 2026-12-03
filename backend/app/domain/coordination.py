@@ -17,7 +17,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from .loads import LoadSpec
+from .loads import LoadSpec, LoadType
 from .scheduling import SchedulerConfig, TimeOfUseTariff
 
 
@@ -135,6 +135,10 @@ class ParticipantJobResult(BaseModel):
     delay_minutes: float = 0.0
     carbon_kg: float = 0.0
     reason: str = ""
+    load_type: Optional[LoadType] = None
+    thermal_min_c: Optional[float] = None
+    thermal_max_c: Optional[float] = None
+    thermal_trajectory_c: Optional[list[float]] = None
 
 
 class ParticipantMetrics(BaseModel):

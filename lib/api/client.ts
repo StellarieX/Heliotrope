@@ -7,6 +7,7 @@ import type {
   CoordinationResult,
   ExecutionState,
   FeederGridSource,
+  FeederObjective,
   FeederReplay,
   FeederScenario,
   LoadSpec,
@@ -145,6 +146,7 @@ export function getFeederReplay(
   disruption: boolean,
   guarantee = false,
   source: FeederGridSource = "live",
+  objective: FeederObjective = "carbon",
 ): Promise<FeederReplay> {
   const query = new URLSearchParams({
     scenario,
@@ -152,6 +154,7 @@ export function getFeederReplay(
     disruption: String(disruption),
     guarantee: String(guarantee),
     source,
+    objective,
   });
   return getJson<FeederReplay>(`/api/v1/coordination/replay?${query}`);
 }

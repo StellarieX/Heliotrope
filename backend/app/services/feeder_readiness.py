@@ -2,15 +2,19 @@
 
 from typing import Sequence
 
+from ..domain.horizon import SchedulingHorizon
 from ..domain.loads import LoadType
-from ..domain.scaling import CO2_KG_DIVISOR, WMIN_PER_KWH
-from ..domain.scheduling import ScheduleStatus, SchedulerConfig, SchedulerInput, SchedulerResult
+from ..domain.scaling import CO2_KG_DIVISOR, WMIN_PER_KWH, to_objective_weight
+from ..domain.scheduling import (
+    ObjectiveWeights, ScheduleStatus, SchedulerConfig, SchedulerInput, SchedulerResult, TimeOfUseTariff,
+)
 from .schedulers.cpsat import CPSATScheduler
 
 
 CHECKPOINT_MINUTES = 120
 MINIMUM_KWH = 4
 MAX_BAY_POWER_W = 8_000
+FRONTIER_SLOT_MINUTES = 15
 FEASIBLE = (ScheduleStatus.OPTIMAL, ScheduleStatus.FEASIBLE)
 
 
@@ -22,7 +26,7 @@ def assert_per_bay_power_limit(
     """Ensure no bay draws more than its charger rating in any single slot."""
     bay_slot_w: dict[tuple[str, int], int] = {}
     for job in merged.jobs:
-        if job.job_type is LoadType.FIXED:
+        if job.category != "EV charging":
             continue
         bay_id = job.participant_id or job.id
         for slot, power_w in allocations_by_job.get(job.id, {}).items():
@@ -60,11 +64,13 @@ class PausableChargingScheduler(CPSATScheduler):
         self.minimum_kwh = minimum_kwh
 
     def _extra_constraints(self, model, scheduler_input, ctx) -> None:
+        active_by_slot = [[] for _ in range(scheduler_input.horizon.slot_count)]
         for job in scheduler_input.jobs:
             power = ctx["pw_interruptible"][job.id]
             active = ctx["on_interruptible"][job.id]
             for slot in power:
                 model.Add(power[slot] == job.max_power_w * active[slot])
+                active_by_slot[slot].append(active[slot])
             model.Add(sum(power.values()) * job.slot_minutes == job.energy_required_wmin)
             if self.minimum_kwh:
                 before_checkpoint = sum(
@@ -72,6 +78,108 @@ class PausableChargingScheduler(CPSATScheduler):
                     if (slot + 1) * job.slot_minutes <= CHECKPOINT_MINUTES
                 )
                 model.Add(before_checkpoint * job.slot_minutes >= self.minimum_kwh * WMIN_PER_KWH)
+        if all(job.max_power_w == MAX_BAY_POWER_W for job in scheduler_input.jobs):
+            # Explicit integer packing cuts strengthen the relaxation: 18 kW
+            # headroom buys two whole bays even though it fits 2.25 fractionally.
+            slot_minutes = scheduler_input.horizon.slot_minutes
+            checkpoint_slots = CHECKPOINT_MINUTES // slot_minutes
+            slot_limits = [scheduler_input.headroom_w(s) // MAX_BAY_POWER_W for s in range(len(active_by_slot))]
+            for limit, active in zip(slot_limits, active_by_slot, strict=True):
+                model.Add(sum(active) <= limit)
+            if self.minimum_kwh:
+                blocks_per_bay = -(-(self.minimum_kwh * WMIN_PER_KWH) // (MAX_BAY_POWER_W * slot_minutes))
+                model.AddLinearConstraint(
+                    sum(on for active in active_by_slot[:checkpoint_slots] for on in active),
+                    blocks_per_bay * len(scheduler_input.jobs), sum(slot_limits[:checkpoint_slots]),
+                )
+
+    def _extra_terms(self, model, scheduler_input, ctx) -> list:
+        if scheduler_input.tariff is None:
+            return []
+        # Every on-slot buys the same energy. Raw slot prices can break carbon
+        # ties if the entire price term is smaller than a single carbon step.
+        prices = scheduler_input.tariff.price_micro_per_kwh
+        active = ctx["on_interruptible"]
+        max_price_term = sum(prices[slot] for slots in active.values() for slot in slots)
+        carbon_step = (
+            to_objective_weight(scheduler_input.objective.carbon)
+            * MAX_BAY_POWER_W * scheduler_input.horizon.slot_minutes
+        )
+        if max_price_term >= carbon_step:
+            raise RuntimeError("The readiness tariff tie-break would change the carbon optimum")
+        return [sum(prices[slot] * on for slots in active.values() for slot, on in slots.items())]
+
+
+def _pausable(merged: SchedulerInput) -> SchedulerInput:
+    jobs = []
+    for job in merged.jobs:
+        assert job.duration_slots is not None
+        jobs.append(job.model_copy(update={
+            "job_type": LoadType.DEFERRABLE_INTERRUPTIBLE,
+            "duration_slots": None,
+            "energy_required_wmin": job.power_w * job.duration_slots * job.slot_minutes,
+        }))
+    return merged.model_copy(update={"jobs": jobs, "objective": ObjectiveWeights(), "tariff": None})
+
+
+def compute_readiness_frontier(
+    merged: SchedulerInput,
+    rates_inr_per_kwh: Sequence[float],
+    accounting_intensities: Sequence[float] | None = None,
+) -> dict:
+    """Minimize charging carbon at each Hour 2 floor on the shared feeder."""
+    horizon = merged.horizon
+    factor = horizon.slot_minutes // FRONTIER_SLOT_MINUTES
+
+    def expand(values):
+        return [value for value in values for _ in range(factor)]
+
+    pausable = _pausable(merged)
+    rates = expand(rates_inr_per_kwh)
+    quarter_hour = pausable.model_copy(update={
+        "horizon": SchedulingHorizon.create(horizon.start, horizon.end, FRONTIER_SLOT_MINUTES),
+        "jobs": [job.model_copy(update={
+            "release_slot": job.release_slot * factor,
+            "deadline_slot": job.deadline_slot * factor,
+            "slot_minutes": FRONTIER_SLOT_MINUTES,
+        }) for job in pausable.jobs],
+        "baseline": merged.baseline.model_copy(update={"power_w": expand(merged.baseline.power_w)}),
+        "carbon": merged.carbon.model_copy(update={"gco2_per_kwh": expand(merged.carbon.gco2_per_kwh)}),
+        "tariff": TimeOfUseTariff(price_micro_per_kwh=[int(round(rate * 1_000_000)) for rate in rates]),
+    })
+    intensities = None if accounting_intensities is None else expand(accounting_intensities)
+    headroom = [quarter_hour.headroom_w(slot) for slot in range(CHECKPOINT_MINUTES // FRONTIER_SLOT_MINUTES)]
+    continuous_kwh = sum(headroom) * FRONTIER_SLOT_MINUTES / WMIN_PER_KWH
+    discrete_kwh = sum(watts // MAX_BAY_POWER_W * MAX_BAY_POWER_W for watts in headroom) * FRONTIER_SLOT_MINUTES / WMIN_PER_KWH
+    points = []
+    zero_floor_co2 = 0.0
+    for floor in (0, 2, 4, 6, 8):
+        result = PausableChargingScheduler(minimum_kwh=floor).schedule(quarter_hour)
+        if result.status not in (ScheduleStatus.OPTIMAL, ScheduleStatus.INFEASIBLE):
+            raise RuntimeError(f"Readiness floor {floor} kWh lacks a CP-SAT proof: {result.status.value}")
+        co2 = cost = stranded = extra = None
+        if result.status is ScheduleStatus.OPTIMAL:
+            plan = _plan(quarter_hour, result, "frontier", rates, intensities)
+            co2, cost = plan["co2_kg"], plan["cost_inr"]
+            stranded = plan["stranded_bays_at_checkpoint"]
+            if floor == 0:
+                zero_floor_co2 = co2
+            extra = round(co2 - zero_floor_co2, 6)
+        points.append({
+            "min_kwh_by_hr2": floor, "status": result.status.value,
+            "co2_kg": co2, "cost_inr": cost, "stranded_bays_at_hr2": stranded,
+            "extra_co2_vs_zero_kg": extra,
+            "marginal_gco2_per_kwh_floor": round(extra * 1000 / floor, 1) if floor and extra is not None else None,
+            "continuous_energy_fits": len(merged.jobs) * floor <= continuous_kwh,
+        })
+    return {
+        "points": points,
+        "max_feasible_kwh": max(p["min_kwh_by_hr2"] for p in points if p["status"] == "OPTIMAL"),
+        "discrete_cliff_kwh": next(p["min_kwh_by_hr2"] for p in points if p["status"] == "INFEASIBLE"),
+        "discrete_usable_kwh_hr2": discrete_kwh,
+        "continuous_headroom_kwh_hr2": continuous_kwh,
+        "packing_note": f"Only two 8 kW bays fit per slot, yielding {discrete_kwh:g} kWh by Hour 2. Six 6 kWh floors require {continuous_kwh:g} kWh.",
+    }
 
 
 def _plan(
@@ -156,15 +264,7 @@ def compare_early_departure(
     rates_inr_per_kwh: Sequence[float] | None = None,
     accounting_intensities: Sequence[float] | None = None,
 ) -> dict:
-    jobs = []
-    for job in merged.jobs:
-        assert job.duration_slots is not None
-        jobs.append(job.model_copy(update={
-            "job_type": LoadType.DEFERRABLE_INTERRUPTIBLE,
-            "duration_slots": None,
-            "energy_required_wmin": job.power_w * job.duration_slots * job.slot_minutes,
-        }))
-    pausable = merged.model_copy(update={"jobs": jobs})
+    pausable = _pausable(merged)
     without_minimum = PausableChargingScheduler(minimum_kwh=0).schedule(pausable)
     reference = _plan(pausable, without_minimum, "pausable-reference", rates_inr_per_kwh, accounting_intensities)
 

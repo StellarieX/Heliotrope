@@ -3,7 +3,7 @@ import FeederReplay from "./FeederReplay";
 
 export const metadata: Metadata = {
   title: "Shared feeder coordinator | Heliotrope",
-  description: "Compare six charging bays on a shared feeder and replay a missed start.",
+  description: "Compare EV and campus hostel dispatch on a capacity-limited feeder.",
 };
 
 export default async function CoordinatorPage({ searchParams }: {
@@ -11,7 +11,8 @@ export default async function CoordinatorPage({ searchParams }: {
 }) {
   const query = await searchParams;
   return <FeederReplay
-    initialScenario={query.scenario === "short-deadline" ? "short-deadline" : "shared-feeder"}
+    initialScenario={query.scenario === "short-deadline" || query.scenario === "campus-microgrid" ? query.scenario : "shared-feeder"}
+    initialObjective={query.objective === "balanced" || query.objective === "cost" ? query.objective : "carbon"}
     initialFairness={query.fairness === "AVG" ? "AVG" : "MAX"}
     initialDisruption={query.disruption === "true"}
     initialGuarantee={query.guarantee === "true"}
