@@ -891,16 +891,10 @@ function Scene5HostelMixed({ replayKey }: { replayKey: number }) {
         <div className={styles.hostelSplit}>
           <div>
             <div className={styles.paneHead}>
-              <span className={styles.paneTitle}>Stacked Mixed Loads (25 kW Cap)</span>
-              <span className={styles.statSub}>{coordinated ? "Peak 25.0 kW" : "Peak 31.0 kW"}</span>
+              <span className={styles.paneTitle}>Feeder Load (25 kW Limit)</span>
             </div>
 
             <div className={styles.stackChart}>
-              {[0, 15, 25, 31].map((tick) => (
-                <span key={tick} className={styles.yTick} style={{ bottom: `${(tick / scaleMax) * 100}%` }}>
-                  {tick}
-                </span>
-              ))}
               <div className={styles.capDashed} style={{ bottom: `${capBottomPct}%` }}>
                 <span className={styles.capDashedTag}>25 kW cap</span>
               </div>
@@ -915,34 +909,26 @@ function Scene5HostelMixed({ replayKey }: { replayKey: number }) {
                       {total.toFixed(0)} kW
                     </div>
                     <div className={styles.stackInner}>
-                      <div className={styles.stackSeg} style={{ height: h(slot.lights), backgroundColor: "#52525b" }}>
-                        {slot.lights}
-                      </div>
+                      <div className={styles.stackSeg} style={{ height: h(slot.lights), backgroundColor: "#3f3f46" }} />
                       <div
                         className={styles.stackSeg}
                         style={{
                           height: h(slot.ev),
                           backgroundColor: over ? "#ef4444" : "#38bdf8",
-                          color: over ? "#ffffff" : "#031520",
                         }}
-                      >
-                        {slot.ev > 0 ? `EV ${slot.ev}` : ""}
-                      </div>
+                      />
                       <div
                         className={styles.stackSeg}
-                        style={{ height: h(slot.geysers), backgroundColor: "#f59e0b", color: "#1b1002" }}
-                      >
-                        {slot.geysers > 0 ? `G ${slot.geysers}` : ""}
-                      </div>
-                      <div className={styles.stackSeg} style={{ height: h(slot.pump), backgroundColor: "#a855f7" }}>
-                        {slot.pump > 0 ? `P ${slot.pump}` : ""}
-                      </div>
+                        style={{ height: h(slot.geysers), backgroundColor: "#f59e0b" }}
+                      />
                       <div
                         className={styles.stackSeg}
-                        style={{ height: h(slot.laundry), backgroundColor: "#22c55e", color: "#02130a" }}
-                      >
-                        {slot.laundry > 0 ? `L ${slot.laundry}` : ""}
-                      </div>
+                        style={{ height: h(slot.pump), backgroundColor: "#a855f7" }}
+                      />
+                      <div
+                        className={styles.stackSeg}
+                        style={{ height: h(slot.laundry), backgroundColor: "#22c55e" }}
+                      />
                     </div>
                   </div>
                 );
@@ -957,7 +943,7 @@ function Scene5HostelMixed({ replayKey }: { replayKey: number }) {
 
             <div className={styles.legendRow}>
               <span className={styles.legendItem}>
-                <i className={styles.swatch} style={{ background: "#52525b" }} /> Lights 3 kW
+                <i className={styles.swatch} style={{ background: "#3f3f46" }} /> Lights 3 kW
               </span>
               <span className={styles.legendItem}>
                 <i className={styles.swatch} style={{ background: "#38bdf8" }} /> 2x EV 16 kW
@@ -991,15 +977,21 @@ function Scene5HostelMixed({ replayKey }: { replayKey: number }) {
                 return (
                   <div key={g.name} className={styles.thermoCol}>
                     <span className={styles.statLabel}>{g.name}</span>
-                    <div className={styles.thermoTube}>
-                      <div className={styles.thermoBand} style={{ bottom: "20%", height: "60%" }} />
-                      <div
-                        className={styles.thermoFill}
-                        style={{
-                          height: `${animateZero ? 10 : tempPct(g.t)}%`,
-                          backgroundColor: ok ? "#22c55e" : "#ef4444",
-                        }}
-                      />
+                    <div className={styles.thermoWrap}>
+                      <div className={styles.thermoTicks} aria-hidden="true">
+                        <span className={styles.thermoTick} style={{ bottom: "80%" }}>60°</span>
+                        <span className={styles.thermoTick} style={{ bottom: "20%" }}>45°</span>
+                      </div>
+                      <div className={styles.thermoTube}>
+                        <div className={styles.thermoBand} style={{ bottom: "20%", height: "60%" }} />
+                        <div
+                          className={styles.thermoFill}
+                          style={{
+                            height: `${animateZero ? 10 : tempPct(g.t)}%`,
+                            backgroundColor: ok ? "#22c55e" : "#ef4444",
+                          }}
+                        />
+                      </div>
                     </div>
                     <span className={`${styles.thermoNum} ${ok ? styles.emerald : styles.crimson}`}>
                       {g.t.toFixed(2)}°C
