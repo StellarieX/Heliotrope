@@ -11,19 +11,19 @@ type Scene3Mode = "carbon" | "balanced";
 type Scene4Step = 1 | 2 | 3;
 type Scene5Mode = "independent" | "coordinated";
 
-const SCENES: ReadonlyArray<{ id: SceneId; short: string }> = [
-  { id: 1, short: "4-Mode Feeder" },
-  { id: 2, short: "Packing Cliff" },
-  { id: 3, short: "ToD Shift" },
-  { id: 4, short: "Frozen Recovery" },
-  { id: 5, short: "Hostel Mixed" },
+const SCENES: ReadonlyArray<{ id: SceneId; name: string }> = [
+  { id: 1, name: "Feeder" },
+  { id: 2, name: "Cliff" },
+  { id: 3, name: "ToD Shift" },
+  { id: 4, name: "Recovery" },
+  { id: 5, name: "Hostel" },
 ];
 
 const SCENE1_MODES: ReadonlyArray<{ id: Scene1Mode; label: string }> = [
-  { id: "independent", label: "1. Independent Green" },
-  { id: "asap", label: "2. Centralized ASAP" },
+  { id: "independent", label: "1. Independent" },
+  { id: "asap", label: "2. ASAP" },
   { id: "carbon", label: "3. Pure Carbon" },
-  { id: "heliotrope", label: "4. Heliotrope Guarantee" },
+  { id: "heliotrope", label: "4. Heliotrope" },
 ];
 
 const SCENE1_DATA: Record<
@@ -33,12 +33,10 @@ const SCENE1_DATA: Record<
     pipeEvKw: number;
     activeWires: number[];
     overload: boolean;
-    pipeBadge: string;
-    headroomNote: string;
+    pipeNote: string;
     baysKwh: number[];
-    baysStatus: string[];
     readyCount: string;
-    strandedLabel: string;
+    strandedSub: string;
     co2Label: string;
     co2Sub: string;
     costLabel: string;
@@ -50,15 +48,13 @@ const SCENE1_DATA: Record<
     pipeEvKw: 48,
     activeWires: [1, 2, 3, 4, 5, 6],
     overload: true,
-    pipeBadge: "50 kW · 60 min OVERLOAD — BREAKER TRIPS",
-    headroomNote: "+30 kW OVER 20 kW CAP",
+    pipeNote: "50 kW · 60 min OVERLOAD — BREAKER TRIPS",
     baysKwh: [0, 0, 0, 0, 0, 0],
-    baysStatus: Array(6).fill("BREAKER TRIPPED"),
     readyCount: "0 / 6",
-    strandedLabel: "Breaker trips at t=0",
-    co2Label: "0 kWh Delivered",
-    co2Sub: "Feeder offline (trip)",
-    costLabel: "Trip Fault",
+    strandedSub: "Breaker trips at t=0",
+    co2Label: "0 kWh",
+    co2Sub: "Feeder offline",
+    costLabel: "Trip",
     costSub: "6/6 unserved",
   },
   asap: {
@@ -66,29 +62,25 @@ const SCENE1_DATA: Record<
     pipeEvKw: 16,
     activeWires: [1, 2],
     overload: false,
-    pipeBadge: "18 kW SAFE · 20 kW CAP",
-    headroomNote: "2 kW remaining margin",
+    pipeNote: "18 kW SAFE (20 kW cap)",
     baysKwh: [8.0, 8.0, 8.0, 8.0, 0, 0],
-    baysStatus: ["FULL 8.0 kWh", "FULL 8.0 kWh", "FULL 8.0 kWh", "FULL 8.0 kWh", "STRANDED 0 kWh", "STRANDED 0 kWh"],
     readyCount: "4 / 6",
-    strandedLabel: "2/6 stranded",
-    co2Label: "34.384 kg CO2",
-    co2Sub: "Baseline dispatch",
+    strandedSub: "2/6 stranded",
+    co2Label: "34.384 kg",
+    co2Sub: "Baseline",
     costLabel: "₹392.00",
-    costSub: "Baseline MPERC ToD",
+    costSub: "Baseline ToD",
   },
   carbon: {
     pipeTotalKw: 18,
     pipeEvKw: 16,
     activeWires: [],
     overload: false,
-    pipeBadge: "18 kW SAFE · DEFERRED TO SOLAR",
-    headroomNote: "All 0-2h bays deferred",
+    pipeNote: "18 kW SAFE · deferred past Hour 2",
     baysKwh: [0, 0, 0, 0, 0, 0],
-    baysStatus: Array(6).fill("STRANDED 0 kWh"),
     readyCount: "0 / 6",
-    strandedLabel: "6/6 stranded at Hour 2",
-    co2Label: "26.992 kg CO2",
+    strandedSub: "6/6 stranded at Hour 2",
+    co2Label: "26.992 kg",
     co2Sub: "-21.5% CO2 vs ASAP",
     costLabel: "₹291.20",
     costSub: "-25.7% ₹ vs ASAP",
@@ -98,13 +90,11 @@ const SCENE1_DATA: Record<
     pipeEvKw: 16,
     activeWires: [3, 4],
     overload: false,
-    pipeBadge: "18 kW SAFE · 32 kW HEADROOM FREED",
-    headroomNote: "32 kW headroom freed vs Independent",
+    pipeNote: "18 kW SAFE · 32 kW headroom freed",
     baysKwh: [4.0, 4.0, 4.0, 4.0, 4.0, 4.0],
-    baysStatus: Array(6).fill("READY 4.0 kWh"),
     readyCount: "6 / 6",
-    strandedLabel: "0/6 stranded · Floor met",
-    co2Label: "30.120 kg CO2",
+    strandedSub: "0/6 stranded · 4.0 kWh floor",
+    co2Label: "30.120 kg",
     co2Sub: "-12.4% CO2 vs ASAP",
     costLabel: "₹324.80",
     costSub: "-17.1% ₹ vs ASAP",
@@ -131,7 +121,7 @@ const TOD_SLOTS: ReadonlyArray<{
   { time: "11:00", band: "solar", rate: "₹5.60", fixedLoad: false },
 ];
 
-function useAnimatedNumber(target: number, durationMs = 520): number {
+function useAnimatedNumber(target: number, durationMs = 500): number {
   const [value, setValue] = useState(target);
   const currentRef = useRef(target);
 
@@ -147,9 +137,7 @@ function useAnimatedNumber(target: number, durationMs = 520): number {
       const next = startVal + (target - startVal) * eased;
       currentRef.current = next;
       setValue(next);
-      if (t < 1) {
-        frameId = requestAnimationFrame(tick);
-      }
+      if (t < 1) frameId = requestAnimationFrame(tick);
     };
 
     frameId = requestAnimationFrame(tick);
@@ -180,7 +168,7 @@ function useReplayPulse(trigger: string | number, skipZero = false): boolean {
 
 function LockIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="4" y="11" width="16" height="10" rx="2" />
       <path d="M8 11V7a4 4 0 0 1 8 0v4" />
     </svg>
@@ -189,7 +177,7 @@ function LockIcon() {
 
 function ArrowRightIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M5 12h14" />
       <path d="m13 6 6 6-6 6" />
     </svg>
@@ -214,24 +202,19 @@ function Scene1Feeder({ replayKey }: { replayKey: number }) {
         }
         return order[nextIdx];
       });
-    }, 3400);
+    }, 3200);
     return () => window.clearInterval(timer);
   }, [storyPlaying]);
 
-  const startStory = () => {
-    setMode("independent");
-    setStoryPlaying(true);
-  };
-
   const data = SCENE1_DATA[mode];
   const scaleMax = 52;
-  const lightsWidthPct = (2 / scaleMax) * 100;
-  const evWidthPct = animateZero ? 0 : (data.pipeEvKw / scaleMax) * 100;
+  const lightsPct = (2 / scaleMax) * 100;
+  const evPct = animateZero ? 0 : (data.pipeEvKw / scaleMax) * 100;
   const capPct = (20 / scaleMax) * 100;
 
   return (
-    <div>
-      <div className={styles.controlsRow}>
+    <div className={styles.stage}>
+      <div className={styles.stageTop}>
         <div className={styles.segmented} role="group" aria-label="Dispatch mode selector">
           {SCENE1_MODES.map((item) => (
             <button
@@ -251,170 +234,144 @@ function Scene1Feeder({ replayKey }: { replayKey: number }) {
 
         <button
           type="button"
-          className={`${styles.actionBtn} ${storyPlaying ? styles.actionBtnActive : ""}`}
-          onClick={storyPlaying ? () => setStoryPlaying(false) : startStory}
+          className={`${styles.quietBtn} ${storyPlaying ? styles.quietBtnActive : ""}`}
+          onClick={() => {
+            if (storyPlaying) {
+              setStoryPlaying(false);
+            } else {
+              setMode("independent");
+              setStoryPlaying(true);
+            }
+          }}
         >
-          {storyPlaying ? "Pause Story" : "Play Story"}
+          {storyPlaying ? "Pause story" : "Play Story"}
         </button>
       </div>
 
-      <div className={styles.kpiStrip}>
-        <div className={`${styles.kpiCard} ${data.overload ? styles.kpiCardCrimson : styles.kpiCardEmerald}`}>
-          <span className={styles.kpiLabel}>Transformer Load (20 kW Cap)</span>
-          <strong className={`${styles.kpiValue} ${data.overload ? styles.textCrimson : styles.textEmerald}`}>
-            {data.pipeTotalKw}.0 kW
-          </strong>
-          <span className={styles.kpiSub}>{data.headroomNote}</span>
+      <div className={styles.stageBody}>
+        <div className={styles.statStrip}>
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Feeder Peak</span>
+            <strong className={`${styles.statValue} ${data.overload ? styles.crimson : styles.emerald}`}>
+              {data.pipeTotalKw}.0 kW
+            </strong>
+            <span className={styles.statSub}>
+              {data.overload ? "Breaker trips" : mode === "heliotrope" ? "32 kW headroom freed" : "20 kW cap"}
+            </span>
+          </div>
+
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Hour-2 Ready</span>
+            <strong className={`${styles.statValue} ${mode === "heliotrope" ? styles.emerald : styles.crimson}`}>
+              {data.readyCount}
+            </strong>
+            <span className={styles.statSub}>{data.strandedSub}</span>
+          </div>
+
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Grid CO2</span>
+            <strong className={styles.statValue}>{data.co2Label}</strong>
+            <span className={styles.statSub}>{data.co2Sub}</span>
+          </div>
+
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>MPERC ToD</span>
+            <strong className={styles.statValue}>{data.costLabel}</strong>
+            <span className={styles.statSub}>{data.costSub}</span>
+          </div>
         </div>
 
-        <div
-          className={`${styles.kpiCard} ${
-            mode === "heliotrope" ? styles.kpiCardEmerald : styles.kpiCardCrimson
-          }`}
-        >
-          <span className={styles.kpiLabel}>Hour-2 Ready Bays (&gt;= 4.0 kWh)</span>
-          <strong
-            className={`${styles.kpiValue} ${
-              mode === "heliotrope" ? styles.textEmerald : styles.textCrimson
-            }`}
-          >
-            {data.readyCount}
-          </strong>
-          <span className={styles.kpiSub}>{data.strandedLabel}</span>
-        </div>
-
-        <div className={`${styles.kpiCard} ${mode === "carbon" || mode === "heliotrope" ? styles.kpiCardCyan : ""}`}>
-          <span className={styles.kpiLabel}>Grid Carbon (6h Horizon)</span>
-          <strong className={styles.kpiValue}>{data.co2Label}</strong>
-          <span className={styles.kpiSub}>{data.co2Sub}</span>
-        </div>
-
-        <div className={`${styles.kpiCard} ${mode === "heliotrope" ? styles.kpiCardEmerald : ""}`}>
-          <span className={styles.kpiLabel}>MPERC ToD Tariff</span>
-          <strong className={styles.kpiValue}>{data.costLabel}</strong>
-          <span className={styles.kpiSub}>{data.costSub}</span>
-        </div>
-      </div>
-
-      <section className={styles.panel}>
-        <div className={styles.panelHead}>
-          <h2 className={styles.panelTitle}>20 kW Shared Transformer Pipe + 6 EV Bays (8 kW each, 48 kWh total)</h2>
-          <span
-            className={`${styles.statusBadge} ${
-              data.overload
-                ? styles.badgeCrimson
-                : mode === "heliotrope"
-                ? styles.badgeEmerald
-                : mode === "asap"
-                ? styles.badgeAmber
-                : styles.badgeCyan
-            }`}
-          >
-            {data.pipeBadge}
+        <div className={styles.pipeHeader}>
+          <span>20 kW Transformer Pipe (2 kW lights + 18 kW EV headroom)</span>
+          <span className={data.overload ? styles.crimson : mode === "heliotrope" ? styles.emerald : styles.cyan}>
+            {data.pipeNote}
           </span>
         </div>
 
-        <div className={styles.pipeCard}>
-          <div className={styles.pipeHeader}>
-            <span className={styles.pipeMeta}>2 kW Fixed Lights + {data.pipeEvKw} kW Active EV Draw</span>
-            <span className={styles.pipeMeta}>Scale: 0 to 50 kW</span>
+        <div className={styles.pipeTrack}>
+          <div className={styles.pipeLights} style={{ width: `${lightsPct}%` }}>
+            2
           </div>
-          <div className={styles.pipeTrack}>
-            <div className={styles.pipeSegmentLights} style={{ width: `${lightsWidthPct}%` }}>
-              2
-            </div>
-            <div
-              className={`${styles.pipeSegmentEv} ${
-                data.overload
-                  ? styles.pipeEvOverload
-                  : data.activeWires.length === 0
-                  ? styles.pipeEvIdle
-                  : styles.pipeEvSafe
-              }`}
-              style={{ left: `${lightsWidthPct}%`, width: `${evWidthPct}%` }}
-            >
-              {data.overload
-                ? "48 kW EV (6 x 8 kW) — BREAKER TRIPS"
+          <div
+            className={styles.pipeEv}
+            style={{
+              left: `${lightsPct}%`,
+              width: `${evPct}%`,
+              backgroundColor: data.overload
+                ? "#ef4444"
                 : data.activeWires.length === 0
-                ? "16 kW EV Cap Reserved (Deferred Past Hour 2)"
-                : "16 kW EV (2 x 8 kW SAFE)"}
-            </div>
-            <div className={styles.pipeCapLine} style={{ left: `${capPct}%` }}>
-              <span className={styles.pipeCapLabel}>20 kW CAP</span>
-            </div>
+                ? "rgba(56, 189, 248, 0.25)"
+                : mode === "heliotrope"
+                ? "#22c55e"
+                : "#38bdf8",
+              color: data.overload ? "#ffffff" : data.activeWires.length === 0 ? "#bae6fd" : "#02130a",
+            }}
+          >
+            {data.overload
+              ? "48 kW EV (6 x 8 kW)"
+              : data.activeWires.length === 0
+              ? "16 kW deferred"
+              : "16 kW (2 x 8 kW)"}
+          </div>
+          <div className={styles.pipeCap} style={{ left: `${capPct}%` }}>
+            <span className={styles.pipeCapText}>20 kW cap</span>
           </div>
         </div>
 
-        <svg className={styles.wireSvg} viewBox="0 0 1200 72" aria-hidden="true">
-          <line x1="80" y1="8" x2="1120" y2="8" stroke="rgba(255,255,255,0.16)" strokeWidth="3" />
+        <svg className={styles.wireSvg} viewBox="0 0 1200 58" aria-hidden="true">
+          <line x1="80" y1="6" x2="1120" y2="6" stroke="rgba(255,255,255,0.12)" strokeWidth="2" />
           {[1, 2, 3, 4, 5, 6].map((bay, idx) => {
-            const targetX = 100 + idx * 200;
+            const x = 100 + idx * 200;
             const active = data.activeWires.includes(bay);
-            const strokeColor = data.overload
+            const color = data.overload
               ? "#ef4444"
               : active
               ? mode === "heliotrope"
                 ? "#22c55e"
                 : "#38bdf8"
-              : "rgba(255,255,255,0.12)";
+              : "rgba(255,255,255,0.1)";
             return (
-              <g key={bay}>
-                <path
-                  d={`M 600 8 C 600 38, ${targetX} 30, ${targetX} 68`}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth={active ? 4 : 2}
-                  className={active ? (data.overload ? styles.wireFlowCrimson : styles.wireFlow) : undefined}
-                />
-                <circle cx={targetX} cy="66" r={active ? 5 : 3.5} fill={strokeColor} />
-              </g>
+              <path
+                key={bay}
+                d={`M 600 6 C 600 32, ${x} 24, ${x} 54`}
+                fill="none"
+                stroke={color}
+                strokeWidth={active ? 2.6 : 1.25}
+                className={active ? (data.overload ? styles.wireFlowFast : styles.wireFlow) : undefined}
+              />
             );
           })}
         </svg>
 
         <div className={styles.bayGrid}>
           {data.baysKwh.map((kwh, idx) => {
-            const bayNum = idx + 1;
-            const isStranded =
-              (mode === "asap" && idx >= 4) || mode === "carbon" || mode === "independent";
-            const isReady = kwh >= 4.0;
+            const ready = kwh >= 4.0;
             const fillPct = animateZero ? 0 : (kwh / 8.0) * 100;
-            const fillColor = isReady ? (mode === "heliotrope" ? "#22c55e" : "#38bdf8") : "#ef4444";
-
+            const barColor = ready ? (mode === "heliotrope" ? "#22c55e" : "#38bdf8") : "#ef4444";
             return (
-              <div
-                key={bayNum}
-                className={`${styles.bayCard} ${
-                  isReady ? styles.bayCardReady : isStranded ? styles.bayCardStranded : ""
-                }`}
-              >
-                <div className={styles.bayTop}>
-                  <span className={styles.bayName}>Bay {bayNum}</span>
-                  <span className={styles.bayRate}>8 kW</span>
+              <div key={idx} className={styles.bayItem}>
+                <div className={styles.bayHead}>
+                  <span>Bay {idx + 1}</span>
+                  <span>8 kW</span>
                 </div>
-                <div className={styles.batteryTrack}>
-                  <div
-                    className={styles.batteryFill}
-                    style={{ width: `${fillPct}%`, backgroundColor: fillColor }}
-                  />
-                  <div className={styles.batteryFloorMark} title="4.0 kWh Hour-2 Guarantee Floor" />
+                <div className={styles.bayBar}>
+                  <div className={styles.bayFill} style={{ width: `${fillPct}%`, backgroundColor: barColor }} />
+                  <div className={styles.bayFloorTick} />
                 </div>
-                <div className={styles.bayKwh}>{kwh.toFixed(1)} kWh</div>
-                <div className={`${styles.bayState} ${isReady ? styles.textEmerald : styles.textCrimson}`}>
-                  {data.baysStatus[idx]}
+                <div className={styles.bayMetric}>{kwh.toFixed(1)} kWh</div>
+                <div className={`${styles.bayState} ${ready ? styles.emerald : styles.crimson}`}>
+                  {ready ? (kwh === 8 ? "FULL" : "READY") : mode === "independent" ? "TRIP" : "STRANDED"}
                 </div>
               </div>
             );
           })}
         </div>
+      </div>
 
-        <div className={styles.footnote}>
-          <span>
-            <strong>Provenance:</strong> India Western Grid (IN-WE), 2026-12-05 (05:30-11:30 IST) + MPERC FY 2026-27 HT ToD
-          </span>
-          <span>Dashed mark on bay bars = 4.0 kWh Hour-2 departure guarantee floor</span>
-        </div>
-      </section>
+      <div className={styles.stageFoot}>
+        <span>India Western Grid (IN-WE), 2026-12-05 (05:30-11:30 IST) + MPERC FY 2026-27 HT ToD</span>
+        <span>Dashed tick = 4.0 kWh Hour-2 floor</span>
+      </div>
     </div>
   );
 }
@@ -424,23 +381,19 @@ function Scene2PackingCliff({ replayKey }: { replayKey: number }) {
   const [floor, setFloor] = useState<FloorOption>(6);
   const animateZero = useReplayPulse(`${replayKey}-${floor}`);
 
-  const continuousDemand = 6 * floor;
-  const continuousFits = continuousDemand <= 36;
-  const discreteMax = 32;
-  const discreteFits = continuousDemand <= discreteMax;
+  const demand = 6 * floor;
+  const continuousFits = demand <= 36;
+  const discreteFits = demand <= 32;
   const isKnee = floor === 4;
   const isCliff = floor === 6;
+  const blocksNeeded = Math.ceil(demand / 4);
 
-  // 8 discrete 4-kWh charger-slot blocks available across 4 x 30-min slots (2 bays/slot)
-  const blocksNeeded = Math.ceil(continuousDemand / 4);
-  const slots = [0, 1, 2, 3];
-
-  const contFillPct = animateZero ? 0 : Math.min(100, (continuousDemand / 48) * 100);
+  const contFillPct = animateZero ? 0 : Math.min(100, (demand / 48) * 100);
   const contCapPct = (36 / 48) * 100;
 
   return (
-    <div>
-      <div className={styles.controlsRow}>
+    <div className={styles.stage}>
+      <div className={styles.stageTop}>
         <div className={styles.segmented} role="group" aria-label="Guarantee floor selector">
           {([
             { v: 0, label: "0 kWh" },
@@ -461,147 +414,109 @@ function Scene2PackingCliff({ replayKey }: { replayKey: number }) {
           ))}
         </div>
 
-        <span
-          className={`${styles.statusBadge} ${
-            isKnee ? styles.badgeEmerald : !discreteFits ? styles.badgeCrimson : styles.badgeCyan
-          }`}
-        >
+        <span className={`${styles.paneVerdict} ${isKnee ? styles.emerald : !discreteFits ? styles.crimson : styles.cyan}`}>
           {isKnee
             ? "OPTIMAL KNEE (24 kWh <= 32 kWh)"
             : isCliff
             ? "PROVEN INFEASIBLE (32 kWh discrete < 36 kWh continuous)"
             : discreteFits
-            ? `FEASIBLE (${continuousDemand} kWh <= 32 kWh)`
-            : `PROVEN INFEASIBLE (${continuousDemand} kWh > 32 kWh)`}
+            ? `FEASIBLE (${demand} <= 32 kWh)`
+            : `PROVEN INFEASIBLE (${demand} > 32 kWh)`}
         </span>
       </div>
 
-      <div className={styles.splitGrid}>
-        {/* Left: Naive Continuous Math */}
-        <section className={styles.panel}>
-          <div className={styles.panelHead}>
-            <h2 className={styles.panelTitle}>Naive Continuous Math (0-2h Window)</h2>
-            <span className={`${styles.statusBadge} ${continuousFits ? styles.badgeEmerald : styles.badgeCrimson}`}>
-              {continuousFits ? "Continuous fit: YES" : "Continuous fit: NO"}
-            </span>
+      <div className={styles.stageBody}>
+        <div className={styles.splitCols}>
+          <div>
+            <div className={styles.paneHead}>
+              <span className={styles.paneTitle}>Naive Continuous Math</span>
+              <span className={`${styles.paneVerdict} ${continuousFits ? styles.emerald : styles.crimson}`}>
+                {continuousFits ? "Continuous fit: YES" : "Continuous fit: NO"}
+              </span>
+            </div>
+
+            <div className={styles.statValue}>18 kW x 2 h = 36 kWh</div>
+            <p className={styles.statSub}>
+              6 bays x {floor} kWh = {demand} kWh requested
+            </p>
+
+            <div className={styles.contTrack}>
+              <div
+                className={styles.contFill}
+                style={{
+                  width: `${contFillPct}%`,
+                  backgroundColor: continuousFits ? "#22c55e" : "#ef4444",
+                  color: continuousFits ? "#02130a" : "#ffffff",
+                }}
+              >
+                {demand} kWh
+              </div>
+              <div className={styles.contMarker} style={{ left: `${contCapPct}%` }} />
+            </div>
+
+            <div className={styles.axisLabels}>
+              <span>0 kWh</span>
+              <span>36 kWh limit</span>
+              <span>48 kWh</span>
+            </div>
           </div>
 
-          <div className={styles.continuousBox}>
-            <div>
-              <div className={styles.bigEq}>18 kW x 2 h = 36 kWh ceiling</div>
-              <p className={styles.sceneLead}>
-                6 bays x {floor} kWh floor = <strong>{continuousDemand} kWh</strong> requested before Hour 2.
-              </p>
+          <div className={styles.paneDivider}>
+            <div className={styles.paneHead}>
+              <span className={styles.paneTitle}>Discrete 8 kW Blocks (20 kW Slots)</span>
+              <span className={`${styles.paneVerdict} ${discreteFits ? styles.emerald : styles.crimson}`}>
+                16 kW x 2 h = 32 kWh max
+              </span>
             </div>
 
-            <div>
-              <div className={styles.contBarTrack}>
-                <div
-                  className={styles.contBarFill}
-                  style={{
-                    width: `${contFillPct}%`,
-                    backgroundColor: continuousFits ? "#22c55e" : "#ef4444",
-                    color: continuousFits ? "#02130a" : "#ffffff",
-                  }}
-                >
-                  {continuousDemand} kWh
-                </div>
-                <div className={styles.contCapMarker} style={{ left: `${contCapPct}%` }} />
-              </div>
-              <div className={styles.footnote}>
-                <span>0 kWh</span>
-                <span>
-                  <strong>36 kWh Continuous Limit</strong>
-                </span>
-                <span>48 kWh</span>
-              </div>
+            <div className={styles.packGrid}>
+              {[0, 1, 2, 3].map((slotIdx) => {
+                const aUsed = !animateZero && slotIdx * 2 < blocksNeeded;
+                const bUsed = !animateZero && slotIdx * 2 + 1 < blocksNeeded;
+                return (
+                  <div key={slotIdx} className={styles.packCol}>
+                    <div className={`${styles.packBlock} ${styles.packLights}`}>
+                      <span>Lights</span>
+                      <span>2 kW</span>
+                    </div>
+                    <div className={`${styles.packBlock} ${aUsed ? (isKnee ? styles.packEmerald : styles.packCyan) : styles.packEmpty}`}>
+                      <span>{aUsed ? `B${slotIdx * 2 + 1}` : "—"}</span>
+                      <span>8 kW</span>
+                    </div>
+                    <div className={`${styles.packBlock} ${bUsed ? (isKnee ? styles.packEmerald : styles.packCyan) : styles.packEmpty}`}>
+                      <span>{bUsed ? (slotIdx * 2 + 1 < 6 ? `B${slotIdx * 2 + 2}` : "Ov") : "—"}</span>
+                      <span>8 kW</span>
+                    </div>
+                    <div className={`${styles.packBlock} ${styles.packGap}`}>
+                      <span>Gap</span>
+                      <span>2 kW</span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
-            <div className={`${styles.cliffCollisionBox} ${continuousFits ? styles.cliffCollisionKnee : styles.cliffCollisionError}`}>
-              <span className={styles.kpiLabel}>Continuous Verdict</span>
-              <strong className={continuousFits ? styles.textEmerald : styles.textCrimson}>
-                {continuousFits
-                  ? `${continuousDemand} kWh <= 36 kWh (Looks Feasible)`
-                  : `${continuousDemand} kWh > 36 kWh (Over Continuous Limit)`}
+            <div className={styles.cliffNote}>
+              <span>
+                {isCliff
+                  ? "Bay 6 collides with the 32 kWh discrete ceiling (2 kW gaps cannot fit an 8 kW charger)."
+                  : isKnee
+                  ? "All 6 bays lock in 4.0 kWh (24 <= 32 kWh) with 8 kWh slack remaining."
+                  : floor === 8
+                  ? "48 kWh exceeds the 32 kWh discrete packing ceiling."
+                  : `${demand} kWh fits within 32 kWh discrete capacity.`}
+              </span>
+              <strong className={discreteFits ? styles.emerald : styles.crimson}>
+                {discreteFits ? (isKnee ? "OPTIMAL KNEE" : "FEASIBLE") : "INFEASIBLE"}
               </strong>
             </div>
           </div>
-        </section>
+        </div>
+      </div>
 
-        {/* Right: Discrete 8 kW Charger Blocks */}
-        <section className={styles.panel}>
-          <div className={styles.panelHead}>
-            <h2 className={styles.panelTitle}>Discrete 8 kW Charger Packing (20 kW Slots)</h2>
-            <span className={`${styles.statusBadge} ${discreteFits ? styles.badgeEmerald : styles.badgeCrimson}`}>
-              16 kW x 2 h = 32 kWh Max Usable
-            </span>
-          </div>
-
-          <div className={styles.slotPackGrid}>
-            {slots.map((slotIdx) => {
-              const blockAIdx = slotIdx * 2;
-              const blockBIdx = slotIdx * 2 + 1;
-              const aUsed = !animateZero && blockAIdx < blocksNeeded;
-              const bUsed = !animateZero && blockBIdx < blocksNeeded;
-
-              return (
-                <div key={slotIdx} className={styles.slotPackCol}>
-                  <div className={`${styles.packBlock} ${styles.packLights}`}>
-                    <span>Lights</span>
-                    <span>2 kW</span>
-                  </div>
-                  <div
-                    className={`${styles.packBlock} ${
-                      aUsed ? (isKnee ? styles.packBayKnee : styles.packBayActive) : styles.packBayEmpty
-                    }`}
-                  >
-                    <span>{aUsed ? `Bay ${blockAIdx + 1}` : "Open"}</span>
-                    <span>8 kW</span>
-                  </div>
-                  <div
-                    className={`${styles.packBlock} ${
-                      bUsed
-                        ? isKnee
-                          ? styles.packBayKnee
-                          : styles.packBayActive
-                        : styles.packBayEmpty
-                    }`}
-                  >
-                    <span>{bUsed ? (blockBIdx < 6 ? `Bay ${blockBIdx + 1}` : "Split") : "Open"}</span>
-                    <span>8 kW</span>
-                  </div>
-                  <div className={`${styles.packBlock} ${styles.packGap}`}>
-                    <span>STRANDED GAP</span>
-                    <span>2 kW</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div
-            key={`${floor}-${replayKey}`}
-            className={`${styles.cliffCollisionBox} ${
-              !discreteFits ? styles.cliffCollisionError : isKnee ? styles.cliffCollisionKnee : ""
-            }`}
-          >
-            <div>
-              <span className={styles.kpiLabel}>Discrete MILP Ceiling: 32 kWh (8 x 4 kWh blocks)</span>
-              <div className={styles.kpiSub}>
-                {isCliff
-                  ? "6th bay collides with 32 kWh red ceiling (4 kWh unplaceable in 2 kW gaps)"
-                  : floor === 8
-                  ? "12 blocks (48 kWh) exceed the 8-block (32 kWh) physical feeder packing"
-                  : isKnee
-                  ? "All 6 bays lock in 4.0 kWh (24 kWh <= 32 kWh) with 8 kWh headroom for ToD/CO2"
-                  : `${continuousDemand} kWh fits inside 32 kWh discrete ceiling`}
-              </div>
-            </div>
-            <strong className={discreteFits ? styles.textEmerald : styles.textCrimson}>
-              {discreteFits ? (isKnee ? "OPTIMAL KNEE" : "FEASIBLE") : "PROVEN INFEASIBLE"}
-            </strong>
-          </div>
-        </section>
+      <div className={styles.stageFoot}>
+        <span>20 kW slot = 2 kW Lights + 8 kW Bay A + 8 kW Bay B + 2 kW Stranded Gap</span>
+        <span>0-2h Guarantee Window</span>
       </div>
     </div>
   );
@@ -614,25 +529,20 @@ function Scene3TodShift({ replayKey }: { replayKey: number }) {
   useEffect(() => {
     if (replayKey === 0) return;
     const t1 = window.setTimeout(() => setMode("carbon"), 0);
-    const t2 = window.setTimeout(() => setMode("balanced"), 480);
+    const t2 = window.setTimeout(() => setMode("balanced"), 460);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
   }, [replayKey]);
 
-  const targetCost = mode === "balanced" ? 324.8 : 347.2;
-  const targetCo2 = mode === "balanced" ? 3.344 : 3.312;
-  const animCost = useAnimatedNumber(targetCost);
-  const animCo2 = useAnimatedNumber(targetCo2);
-
-  // Flex charging block sits at col 6 (08:30 IST Morning Peak) in Minimize CO2,
-  // and slides cleanly to col 9 (10:00 IST Solar) in Balanced CO2 + Rs mode.
+  const animCost = useAnimatedNumber(mode === "balanced" ? 324.8 : 347.2);
+  const animCo2 = useAnimatedNumber(mode === "balanced" ? 3.344 : 3.312);
   const activeCol = mode === "balanced" ? 9 : 6;
 
   return (
-    <div>
-      <div className={styles.controlsRow}>
+    <div className={styles.stage}>
+      <div className={styles.stageTop}>
         <div className={styles.segmented} role="group" aria-label="Objective mode selector">
           <button
             type="button"
@@ -652,109 +562,65 @@ function Scene3TodShift({ replayKey }: { replayKey: number }) {
           </button>
         </div>
 
-        <span className={`${styles.statusBadge} ${mode === "balanced" ? styles.badgeEmerald : styles.badgeAmber}`}>
-          {mode === "balanced"
-            ? "FLEX BLOCK SHIFTED: 08:30 PEAK -> 10:00 SOLAR"
-            : "FLEX BLOCK PARKED IN 08:30 MORNING PEAK (₹8.40/kWh)"}
-        </span>
-      </div>
-
-      <div className={styles.kpiStrip}>
-        <div className={`${styles.kpiCard} ${mode === "balanced" ? styles.kpiCardEmerald : styles.kpiCardAmber}`}>
-          <span className={styles.kpiLabel}>Total Tariff Cost</span>
-          <strong className={`${styles.kpiValue} ${mode === "balanced" ? styles.textEmerald : styles.textAmber}`}>
-            ₹{animCost.toFixed(2)}
-          </strong>
-          <span className={styles.kpiSub}>
-            {mode === "balanced" ? "-₹22.40 vs Carbon | -₹67.20 vs ASAP" : "₹347.20 -> ₹324.80 when Balanced"}
+        <div className={styles.todInlineStats}>
+          <span>
+            <span className={styles.statLabel}>Cost</span>
+            <strong className={`${styles.statValue} ${mode === "balanced" ? styles.emerald : styles.amber}`}>
+              ₹{animCost.toFixed(2)}
+            </strong>
           </span>
-        </div>
-
-        <div className={`${styles.kpiCard} ${styles.kpiCardCyan}`}>
-          <span className={styles.kpiLabel}>Carbon Intensity Delta</span>
-          <strong className={styles.kpiValue}>{animCo2.toFixed(3)} kg</strong>
-          <span className={styles.kpiSub}>
-            {mode === "balanced" ? "+32 g CO2 (+0.97%) traded for -₹22.40" : "Minimum CO2 baseline (3.312 kg)"}
+          <span>
+            <span className={styles.statLabel}>CO2</span>
+            <strong className={styles.statValue}>{animCo2.toFixed(3)} kg</strong>
           </span>
-        </div>
-
-        <div className={styles.kpiCard}>
-          <span className={styles.kpiLabel}>Shifted Flex Energy</span>
-          <strong className={styles.kpiValue}>8.0 kWh</strong>
-          <span className={styles.kpiSub}>30-min slot (2 x 8 kW chargers)</span>
-        </div>
-
-        <div className={`${styles.kpiCard} ${styles.kpiCardEmerald}`}>
-          <span className={styles.kpiLabel}>Tariff Arbitrage Spread</span>
-          <strong className={`${styles.kpiValue} ${styles.textEmerald}`}>₹2.80 / kWh</strong>
-          <span className={styles.kpiSub}>₹8.40 Peak -&gt; ₹5.60 Solar</span>
+          <span className={styles.statSub}>
+            {mode === "balanced" ? "-₹22.40 vs Carbon | -₹67.20 vs ASAP · +32 g CO2" : "Flex block at 08:30 Peak (₹8.40/kWh)"}
+          </span>
         </div>
       </div>
 
-      <section className={styles.panel}>
-        <div className={styles.panelHead}>
-          <h2 className={styles.panelTitle}>MPERC HT ToD 30-Minute Dispatch Timeline (05:30 - 11:30 IST)</h2>
-          <div className={styles.bandLegend}>
-            <span className={styles.bandLegendItem}>
-              <i className={styles.swatch} style={{ background: "#64748b" }} /> Night ₹7.00
-            </span>
-            <span className={styles.bandLegendItem}>
-              <i className={styles.swatch} style={{ background: "#f59e0b" }} /> Morning Peak ₹8.40
-            </span>
-            <span className={styles.bandLegendItem}>
-              <i className={styles.swatch} style={{ background: "#22c55e" }} /> Solar ₹5.60
-            </span>
-          </div>
-        </div>
-
-        <div className={styles.todStage}>
-          <div className={styles.todGrid}>
-            {/* Sliding flex charging block overlay */}
+      <div className={styles.stageBody}>
+        <div className={styles.todGrid}>
+          <div
+            className={styles.todFlexOverlay}
+            style={{
+              transform: `translateX(calc(${activeCol * 100}% + ${activeCol * 0.35}rem))`,
+            }}
+          >
             <div
-              className={styles.todFlexOverlay}
+              className={styles.todFlexBlock}
               style={{
-                transform: `translateX(calc(${activeCol * 100}% + ${activeCol * 0.35}rem))`,
+                backgroundColor: mode === "balanced" ? "#22c55e" : "#f59e0b",
+                color: "#050505",
               }}
             >
-              <div className={`${styles.todFlexPill} ${mode === "balanced" ? styles.todFlexSolar : styles.todFlexPeak}`}>
-                <span>8 kWh FLEX</span>
-                <span>{mode === "balanced" ? "₹5.60" : "₹8.40"}</span>
-              </div>
+              <span>8 kWh</span>
+              <span>{mode === "balanced" ? "10:00" : "08:30"}</span>
             </div>
-
-            {TOD_SLOTS.map((slot, idx) => {
-              const bandColor =
-                slot.band === "night" ? "#64748b" : slot.band === "peak" ? "#f59e0b" : "#22c55e";
-              return (
-                <div key={slot.time} className={styles.todSlotCol}>
-                  <div className={styles.todBarWell}>
-                    {idx === 6 && mode === "balanced" && (
-                      <div className={styles.todGhostSlot}>
-                        Moved
-                        <br />
-                        -₹22.40
-                      </div>
-                    )}
-                    {slot.fixedLoad && <div className={styles.todFixedBlock}>8 kWh</div>}
-                  </div>
-                  <div className={styles.todBandBar} style={{ backgroundColor: bandColor }} />
-                  <div className={styles.todSlotTime}>{slot.time}</div>
-                  <div className={styles.todSlotRate}>{slot.rate}</div>
-                </div>
-              );
-            })}
           </div>
-        </div>
 
-        <div className={styles.footnote}>
-          <span>
-            <strong>Provenance:</strong> Audited NESO Dec 1, 2026 + MPERC FY 2026-27 HT ToD reference
-          </span>
-          <span>
-            Cost: ₹347.20 -&gt; ₹324.80 (-₹22.40 vs Carbon | -₹67.20 vs ASAP) · CO2: 3.312 -&gt; 3.344 kg (+32 g)
-          </span>
+          {TOD_SLOTS.map((slot, idx) => {
+            const bandColor =
+              slot.band === "night" ? "#64748b" : slot.band === "peak" ? "#f59e0b" : "#22c55e";
+            return (
+              <div key={slot.time} className={styles.todCol}>
+                <div className={styles.todWell}>
+                  {idx === 6 && mode === "balanced" && <div className={styles.todGhost}>-₹22.40</div>}
+                  {slot.fixedLoad && <div className={styles.todFixed}>8 kWh</div>}
+                </div>
+                <div className={styles.todBand} style={{ backgroundColor: bandColor }} />
+                <span className={styles.todTime}>{slot.time}</span>
+                <span className={styles.todRate}>{slot.rate}</span>
+              </div>
+            );
+          })}
         </div>
-      </section>
+      </div>
+
+      <div className={styles.stageFoot}>
+        <span>Audited NESO Dec 1, 2026 + MPERC FY 2026-27 HT ToD reference</span>
+        <span>Night ₹7.00 · Morning Peak ₹8.40 · Solar ₹5.60</span>
+      </div>
     </div>
   );
 }
@@ -778,21 +644,18 @@ function Scene4Recovery({ replayKey }: { replayKey: number }) {
   useEffect(() => {
     if (!autoRunning) return;
     if (step === 1) {
-      const t = window.setTimeout(() => setStep(2), 1400);
+      const t = window.setTimeout(() => setStep(2), 1250);
       return () => window.clearTimeout(t);
     }
     if (step === 2) {
       const t = window.setTimeout(() => {
         setStep(3);
         setAutoRunning(false);
-      }, 1600);
+      }, 1450);
       return () => window.clearTimeout(t);
     }
     return undefined;
   }, [autoRunning, step]);
-
-  // Cursor position across the 4 slot columns
-  const cursorLeft = step === 1 ? "0%" : "25.5%";
 
   const frozenBays: ReadonlyArray<{ bay: string; slotIdx: number }> = [
     { bay: "Bay 3", slotIdx: 1 },
@@ -801,12 +664,12 @@ function Scene4Recovery({ replayKey }: { replayKey: number }) {
     { bay: "Bay 6", slotIdx: 3 },
   ];
 
-  // Bay 1 moves smoothly from Slot 0 to Slot 1 in step 3
   const bay1Col = step === 3 ? 1 : 0;
+  const cursorLeft = step === 1 ? "0%" : "25.5%";
 
   return (
-    <div>
-      <div className={styles.controlsRow}>
+    <div className={styles.stage}>
+      <div className={styles.stageTop}>
         <div className={styles.segmented} role="group" aria-label="Disruption recovery step">
           {([
             { id: 1, label: "1. Plan v1" },
@@ -828,180 +691,134 @@ function Scene4Recovery({ replayKey }: { replayKey: number }) {
           ))}
         </div>
 
-        <button type="button" className={styles.actionBtn} onClick={startSequence}>
+        <button type="button" className={styles.quietBtn} onClick={startSequence}>
           Replay Disruption
         </button>
       </div>
 
-      <div className={styles.kpiStrip}>
-        <div className={`${styles.kpiCard} ${styles.kpiCardEmerald}`}>
-          <span className={styles.kpiLabel}>Feeder Meter</span>
-          <strong className={`${styles.kpiValue} ${styles.textEmerald}`}>18.0 kW</strong>
-          <span className={styles.kpiSub}>Strictly SAFE under 20 kW cap</span>
-        </div>
-
-        <div className={`${styles.kpiCard} ${step === 2 ? styles.kpiCardCrimson : styles.kpiCardEmerald}`}>
-          <span className={styles.kpiLabel}>Bay 1 Recovery</span>
-          <strong className={`${styles.kpiValue} ${step === 2 ? styles.textCrimson : styles.textEmerald}`}>
-            {step === 1 ? "Slot 0 Planned" : step === 2 ? "Missed Slot 0" : "Slot 1 Rescued"}
-          </strong>
-          <span className={styles.kpiSub}>
-            {step === 3 ? "4.0 kWh delivered before Hour 2" : "Target: 4.0 kWh by 07:30 IST"}
-          </span>
-        </div>
-
-        <div className={`${styles.kpiCard} ${styles.kpiCardCyan}`}>
-          <span className={styles.kpiLabel}>Committed Bays Frozen</span>
-          <strong className={styles.kpiValue}>4 / 4</strong>
-          <span className={styles.kpiSub}>ZERO CHURN across Bays 3-6</span>
-        </div>
-
-        <div className={styles.kpiCard}>
-          <span className={styles.kpiLabel}>Slot 0 Completed</span>
-          <strong className={styles.kpiValue}>{step === 1 ? "Pending" : "Bay 2 Done"}</strong>
-          <span className={styles.kpiSub}>Past interval immutable</span>
-        </div>
-      </div>
-
-      <section className={styles.panel}>
-        <div className={styles.panelHead}>
-          <h2 className={styles.panelTitle}>30-Min Rolling Commitment Grid (Hour 0-2 Guarantee Window)</h2>
-          <span
-            className={`${styles.statusBadge} ${
-              step === 2 ? styles.badgeCrimson : styles.badgeEmerald
-            }`}
-          >
-            {step === 1
-              ? "PLAN v1: INITIAL COMMITMENTS"
-              : step === 2
-              ? "DISRUPTION: BAY 1 MISSED SLOT 0"
-              : "PLAN v2: BAY 1 RESCUED IN SLOT 1 · 18 kW SAFE"}
-          </span>
-        </div>
-
-        <div className={styles.recoveryStage}>
-          <div className={styles.recoveryHeader}>
-            <span className={styles.kpiLabel}>Bay / Slot</span>
-            <div className={`${styles.recoveryColHead} ${step >= 2 ? styles.recoveryColPast : styles.recoveryColActive}`}>
-              Slot 0 · 05:30
-            </div>
-            <div className={`${styles.recoveryColHead} ${step >= 2 ? styles.recoveryColActive : ""}`}>
-              Slot 1 · 06:00
-            </div>
-            <div className={styles.recoveryColHead}>Slot 2 · 06:30</div>
-            <div className={styles.recoveryColHead}>Slot 3 · 07:00</div>
+      <div className={styles.stageBody}>
+        <div className={styles.statStrip}>
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Feeder Meter</span>
+            <strong className={`${styles.statValue} ${styles.emerald}`}>18.0 kW</strong>
+            <span className={styles.statSub}>Strictly below 20 kW cap</span>
           </div>
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Bay 1 Status</span>
+            <strong className={`${styles.statValue} ${step === 2 ? styles.crimson : styles.emerald}`}>
+              {step === 1 ? "Slot 0" : step === 2 ? "Missed" : "Rescued"}
+            </strong>
+            <span className={styles.statSub}>{step === 3 ? "Slides into Slot 1" : "4.0 kWh by Hour 2"}</span>
+          </div>
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Committed Bays</span>
+            <strong className={styles.statValue}>4 / 4</strong>
+            <span className={styles.statSub}>FROZEN — ZERO CHURN</span>
+          </div>
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Slot 0</span>
+            <strong className={styles.statValue}>{step === 1 ? "Planned" : "Bay 2 Done"}</strong>
+            <span className={styles.statSub}>Completed</span>
+          </div>
+        </div>
 
-          <div className={styles.recoveryGridWrap}>
-            {/* Bay 1 animated track */}
-            <div className={styles.recoveryRow}>
-              <span className={styles.recoveryBayLabel}>Bay 1 (8 kW)</span>
-              <div className={styles.recoveryTrack}>
-                <div
-                  className={styles.timeCursor}
-                  style={{ left: cursorLeft }}
-                >
-                  <span className={styles.timeCursorTag}>
-                    {step === 1 ? "t = 05:30" : "t = 06:00 NOW"}
-                  </span>
-                </div>
-                <div
-                  className={`${styles.recoveryBlock} ${
-                    step === 1
-                      ? styles.blockPlanned
-                      : step === 2
-                      ? styles.blockMissed
-                      : styles.blockRescued
-                  }`}
-                  style={{
-                    transform: `translateX(calc(${bay1Col * 100}% + ${bay1Col * 0.5}rem))`,
-                  }}
-                >
-                  {step === 1
-                    ? "4.0 kWh"
-                    : step === 2
-                    ? "MISSED 0 kWh"
-                    : "RESCUED 4.0 kWh"}
-                </div>
+        <div className={styles.recoveryHead}>
+          <span>Bay</span>
+          <span>Slot 0 · 05:30</span>
+          <span>Slot 1 · 06:00</span>
+          <span>Slot 2 · 06:30</span>
+          <span>Slot 3 · 07:00</span>
+        </div>
+
+        <div className={styles.recoveryRows}>
+          <div className={styles.recoveryRow}>
+            <span className={styles.recoveryBay}>Bay 1</span>
+            <div className={styles.recoveryTrack}>
+              <div className={styles.timeCursor} style={{ left: cursorLeft }}>
+                <span className={styles.timeCursorLabel}>{step === 1 ? "05:30" : "06:00"}</span>
+              </div>
+              <div
+                className={styles.recoveryBlock}
+                style={{
+                  transform: `translateX(calc(${bay1Col * 100}% + ${bay1Col * 0.5}rem))`,
+                  backgroundColor: step === 1 ? "rgba(56, 189, 248, 0.25)" : step === 2 ? "#ef4444" : "#22c55e",
+                  color: step === 1 ? "#bae6fd" : "#050505",
+                }}
+              >
+                {step === 1 ? "4.0 kWh" : step === 2 ? "MISSED" : "RESCUED"}
               </div>
             </div>
+          </div>
 
-            {/* Bay 2 */}
-            <div className={styles.recoveryRow}>
-              <span className={styles.recoveryBayLabel}>Bay 2 (8 kW)</span>
+          <div className={styles.recoveryRow}>
+            <span className={styles.recoveryBay}>Bay 2</span>
+            {[0, 1, 2, 3].map((slot) =>
+              slot === 0 ? (
+                <div
+                  key={slot}
+                  className={styles.recoveryBlock}
+                  style={{
+                    backgroundColor: step === 1 ? "rgba(56, 189, 248, 0.25)" : "rgba(34, 197, 94, 0.22)",
+                    color: step === 1 ? "#bae6fd" : "#86efac",
+                  }}
+                >
+                  {step === 1 ? "4.0 kWh" : "COMPLETED"}
+                </div>
+              ) : (
+                <div key={slot} className={styles.recoverySlotBg} />
+              )
+            )}
+          </div>
+
+          {frozenBays.map(({ bay, slotIdx }) => (
+            <div key={bay} className={styles.recoveryRow}>
+              <span className={styles.recoveryBay}>{bay}</span>
               {[0, 1, 2, 3].map((slot) =>
-                slot === 0 ? (
+                slot === slotIdx ? (
                   <div
                     key={slot}
-                    className={`${styles.recoveryBlock} ${
-                      step === 1 ? styles.blockPlanned : styles.blockCompleted
-                    }`}
+                    className={styles.recoveryBlock}
+                    style={{
+                      backgroundColor: step === 1 ? "rgba(56, 189, 248, 0.25)" : "rgba(34, 197, 94, 0.14)",
+                      color: step === 1 ? "#bae6fd" : "#bbf7d0",
+                    }}
                   >
-                    {step === 1 ? "4.0 kWh" : "COMPLETED"}
+                    {step >= 2 && <LockIcon />}
+                    <span>{step === 1 ? "4.0 kWh" : "FROZEN"}</span>
                   </div>
                 ) : (
-                  <div key={slot} className={styles.recoveryCell} />
+                  <div key={slot} className={styles.recoverySlotBg} />
                 )
               )}
             </div>
-
-            {/* Bays 3-6 frozen */}
-            {frozenBays.map(({ bay, slotIdx }) => (
-              <div key={bay} className={styles.recoveryRow}>
-                <span className={styles.recoveryBayLabel}>{bay} (8 kW)</span>
-                {[0, 1, 2, 3].map((slot) =>
-                  slot === slotIdx ? (
-                    <div
-                      key={slot}
-                      className={`${styles.recoveryBlock} ${
-                        step === 1 ? styles.blockPlanned : styles.blockFrozen
-                      }`}
-                    >
-                      {step >= 2 && <LockIcon />}
-                      <span>{step === 1 ? "4.0 kWh" : "FROZEN"}</span>
-                    </div>
-                  ) : (
-                    <div key={slot} className={styles.recoveryCell} />
-                  )
-                )}
-              </div>
-            ))}
-          </div>
+          ))}
         </div>
+      </div>
 
-        <div className={styles.footnote}>
-          <span>
-            <strong>Invariant:</strong> Already-committed future bays (Bays 3-6) stay locked with ZERO CHURN
-          </span>
-          <span>Slot 1 total in Plan v2: 2 kW lights + Bay 1 (8 kW) + Bay 3 (8 kW) = 18 kW SAFE</span>
-        </div>
-      </section>
+      <div className={styles.stageFoot}>
+        <span>Already-committed bays stay locked (ZERO CHURN)</span>
+        <span>Slot 1 Plan v2: 2 kW lights + Bay 1 (8 kW) + Bay 3 (8 kW) = 18 kW SAFE</span>
+      </div>
     </div>
   );
 }
 
 /* ---------------- SCENE 5 ---------------- */
-interface HostelSlot {
-  time: string;
-  lights: number;
-  ev: number;
-  geysers: number;
-  pump: number;
-  laundry: number;
-}
-
-const HOSTEL_SLOTS: Record<Scene5Mode, ReadonlyArray<HostelSlot>> = {
+const HOSTEL_SLOTS: Record<
+  Scene5Mode,
+  ReadonlyArray<{ time: string; lights: number; ev: number; geysers: number; pump: number; laundry: number }>
+> = {
   independent: [
-    { time: "06:00", lights: 3, ev: 16, geysers: 6, pump: 4, laundry: 2 }, // 31 kW OVERLOAD
-    { time: "06:30", lights: 3, ev: 16, geysers: 6, pump: 4, laundry: 2 }, // 31 kW OVERLOAD
+    { time: "06:00", lights: 3, ev: 16, geysers: 6, pump: 4, laundry: 2 },
+    { time: "06:30", lights: 3, ev: 16, geysers: 6, pump: 4, laundry: 2 },
     { time: "07:00", lights: 3, ev: 8, geysers: 3, pump: 0, laundry: 0 },
     { time: "07:30", lights: 3, ev: 8, geysers: 3, pump: 0, laundry: 0 },
   ],
   coordinated: [
-    { time: "06:00", lights: 3, ev: 16, geysers: 6, pump: 0, laundry: 0 }, // 25 kW SAFE
-    { time: "06:30", lights: 3, ev: 16, geysers: 0, pump: 4, laundry: 2 }, // 25 kW SAFE
-    { time: "07:00", lights: 3, ev: 8, geysers: 6, pump: 4, laundry: 0 }, // 21 kW SAFE
-    { time: "07:30", lights: 3, ev: 8, geysers: 3, pump: 0, laundry: 2 }, // 16 kW SAFE
+    { time: "06:00", lights: 3, ev: 16, geysers: 6, pump: 0, laundry: 0 },
+    { time: "06:30", lights: 3, ev: 16, geysers: 0, pump: 4, laundry: 2 },
+    { time: "07:00", lights: 3, ev: 8, geysers: 6, pump: 4, laundry: 0 },
+    { time: "07:30", lights: 3, ev: 8, geysers: 3, pump: 0, laundry: 2 },
   ],
 };
 
@@ -1009,29 +826,23 @@ function Scene5HostelMixed({ replayKey }: { replayKey: number }) {
   const [mode, setMode] = useState<Scene5Mode>("coordinated");
   const animateZero = useReplayPulse(replayKey, true);
 
-  const isCoordinated = mode === "coordinated";
+  const coordinated = mode === "coordinated";
   const slots = HOSTEL_SLOTS[mode];
-  const maxKwScale = 34;
-  const capBottomPct = (25 / maxKwScale) * 100;
+  const scaleMax = 34;
+  const capBottomPct = (25 / scaleMax) * 100;
 
-  // Thermometer targets:
-  // Coordinated stays strictly inside [45°C, 60°C] (45.00 - 45.13°C)
-  // Independent shows uncoordinated drift / drop below 45°C (42.8°C) and overshoot risk
-  const geyser1Temp = isCoordinated ? 45.13 : 42.4;
-  const geyser2Temp = isCoordinated ? 45.04 : 61.8;
-
-  const tempToPct = (temp: number) => Math.max(5, Math.min(95, ((temp - 40) / 25) * 100));
-  const bandBottomPct = ((45 - 40) / 25) * 100; // 20%
-  const bandHeightPct = ((60 - 45) / 25) * 100; // 60%
+  const g1 = coordinated ? 45.13 : 42.4;
+  const g2 = coordinated ? 45.04 : 61.8;
+  const tempPct = (t: number) => Math.max(6, Math.min(94, ((t - 40) / 25) * 100));
 
   return (
-    <div>
-      <div className={styles.controlsRow}>
-        <div className={styles.segmented} role="group" aria-label="Hostel feeder coordination mode">
+    <div className={styles.stage}>
+      <div className={styles.stageTop}>
+        <div className={styles.segmented} role="group" aria-label="Hostel feeder mode">
           <button
             type="button"
             className={styles.segmentedBtn}
-            aria-pressed={mode === "independent"}
+            aria-pressed={!coordinated}
             onClick={() => setMode("independent")}
           >
             Independent (31 kW Overload)
@@ -1039,230 +850,176 @@ function Scene5HostelMixed({ replayKey }: { replayKey: number }) {
           <button
             type="button"
             className={styles.segmentedBtn}
-            aria-pressed={mode === "coordinated"}
+            aria-pressed={coordinated}
             onClick={() => setMode("coordinated")}
           >
             Heliotrope Coordinated (25 kW Safe)
           </button>
         </div>
 
-        <span className={`${styles.statusBadge} ${isCoordinated ? styles.badgeEmerald : styles.badgeCrimson}`}>
-          {isCoordinated ? "25.0 kW SAFE · 0 min OVERLOAD" : "31.0 kW OVERLOAD · 60 min OVER LIMIT"}
+        <span className={`${styles.paneVerdict} ${coordinated ? styles.emerald : styles.crimson}`}>
+          {coordinated ? "25.0 kW SAFE · 0 min overload" : "31.0 kW OVERLOAD · 60 min over limit"}
         </span>
       </div>
 
-      <div className={styles.kpiStrip}>
-        <div className={`${styles.kpiCard} ${isCoordinated ? styles.kpiCardEmerald : styles.kpiCardCrimson}`}>
-          <span className={styles.kpiLabel}>Hostel Feeder Peak (25 kW Cap)</span>
-          <strong className={`${styles.kpiValue} ${isCoordinated ? styles.textEmerald : styles.textCrimson}`}>
-            {isCoordinated ? "25.0 kW" : "31.0 kW"}
-          </strong>
-          <span className={styles.kpiSub}>{isCoordinated ? "0 min over limit" : "60 min over limit (+6.0 kW)"}</span>
-        </div>
+      <div className={styles.stageBody}>
+        <div className={styles.hostelSplit}>
+          <div>
+            <div className={styles.paneHead}>
+              <span className={styles.paneTitle}>Stacked Mixed Loads (25 kW Cap)</span>
+              <span className={styles.statSub}>{coordinated ? "Peak 25.0 kW" : "Peak 31.0 kW"}</span>
+            </div>
 
-        <div className={`${styles.kpiCard} ${isCoordinated ? styles.kpiCardEmerald : styles.kpiCardAmber}`}>
-          <span className={styles.kpiLabel}>Thermal Comfort Band</span>
-          <strong className={`${styles.kpiValue} ${isCoordinated ? styles.textEmerald : styles.textAmber}`}>
-            {isCoordinated ? "45.00 - 45.13°C" : "Band Violated"}
-          </strong>
-          <span className={styles.kpiSub}>Target band: [45°C, 60°C]</span>
-        </div>
+            <div className={styles.stackChart}>
+              {[0, 15, 25, 31].map((tick) => (
+                <span key={tick} className={styles.yTick} style={{ bottom: `${(tick / scaleMax) * 100}%` }}>
+                  {tick}
+                </span>
+              ))}
+              <div className={styles.capDashed} style={{ bottom: `${capBottomPct}%` }}>
+                <span className={styles.capDashedTag}>25 kW cap</span>
+              </div>
 
-        <div className={`${styles.kpiCard} ${styles.kpiCardCyan}`}>
-          <span className={styles.kpiLabel}>Mixed Load Classes</span>
-          <strong className={styles.kpiValue}>4 Classes</strong>
-          <span className={styles.kpiSub}>EV + Thermal + Atomic + Fixed</span>
-        </div>
+              {slots.map((slot) => {
+                const total = slot.lights + slot.ev + slot.geysers + slot.pump + slot.laundry;
+                const over = total > 25;
+                const h = (kw: number) => (animateZero || kw === 0 ? "0%" : `${(kw / scaleMax) * 100}%`);
+                return (
+                  <div key={slot.time} className={styles.stackCol}>
+                    <div className={`${styles.stackVal} ${over ? styles.crimson : styles.emerald}`}>
+                      {total.toFixed(0)} kW
+                    </div>
+                    <div className={styles.stackInner}>
+                      <div className={styles.stackSeg} style={{ height: h(slot.lights), backgroundColor: "#52525b" }}>
+                        {slot.lights}
+                      </div>
+                      <div
+                        className={styles.stackSeg}
+                        style={{
+                          height: h(slot.ev),
+                          backgroundColor: over ? "#ef4444" : "#38bdf8",
+                          color: over ? "#ffffff" : "#031520",
+                        }}
+                      >
+                        {slot.ev > 0 ? `EV ${slot.ev}` : ""}
+                      </div>
+                      <div
+                        className={styles.stackSeg}
+                        style={{ height: h(slot.geysers), backgroundColor: "#f59e0b", color: "#1b1002" }}
+                      >
+                        {slot.geysers > 0 ? `G ${slot.geysers}` : ""}
+                      </div>
+                      <div className={styles.stackSeg} style={{ height: h(slot.pump), backgroundColor: "#a855f7" }}>
+                        {slot.pump > 0 ? `P ${slot.pump}` : ""}
+                      </div>
+                      <div
+                        className={styles.stackSeg}
+                        style={{ height: h(slot.laundry), backgroundColor: "#22c55e", color: "#02130a" }}
+                      >
+                        {slot.laundry > 0 ? `L ${slot.laundry}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
 
-        <div className={styles.kpiCard}>
-          <span className={styles.kpiLabel}>Atomic Loads Protected</span>
-          <strong className={styles.kpiValue}>Pump + Laundry</strong>
-          <span className={styles.kpiSub}>4 kW Pump · 2 kW Laundry</span>
-        </div>
-      </div>
+            <div className={styles.stackTimes}>
+              {slots.map((s) => (
+                <span key={s.time}>{s.time}</span>
+              ))}
+            </div>
 
-      <div className={styles.hostelLayout}>
-        {/* Left: Stacked feeder load bars */}
-        <section className={styles.panel}>
-          <div className={styles.panelHead}>
-            <h2 className={styles.panelTitle}>Campus Hostel Mixed Feeder Stack (25 kW Limit)</h2>
-            <div className={styles.bandLegend}>
-              <span className={styles.bandLegendItem}>
+            <div className={styles.legendRow}>
+              <span className={styles.legendItem}>
                 <i className={styles.swatch} style={{ background: "#52525b" }} /> Lights 3 kW
               </span>
-              <span className={styles.bandLegendItem}>
+              <span className={styles.legendItem}>
                 <i className={styles.swatch} style={{ background: "#38bdf8" }} /> 2x EV 16 kW
               </span>
-              <span className={styles.bandLegendItem}>
+              <span className={styles.legendItem}>
                 <i className={styles.swatch} style={{ background: "#f59e0b" }} /> 2x Geyser 6 kW
               </span>
-              <span className={styles.bandLegendItem}>
+              <span className={styles.legendItem}>
                 <i className={styles.swatch} style={{ background: "#a855f7" }} /> Pump 4 kW
               </span>
-              <span className={styles.bandLegendItem}>
+              <span className={styles.legendItem}>
                 <i className={styles.swatch} style={{ background: "#22c55e" }} /> Laundry 2 kW
               </span>
             </div>
           </div>
 
-          <div className={styles.stackedChart}>
-            {[0, 10, 20, 25, 31].map((tick) => (
-              <span
-                key={tick}
-                className={styles.yAxisLabel}
-                style={{ bottom: `${(tick / maxKwScale) * 100}%` }}
-              >
-                {tick} kW
+          <div className={styles.paneDivider}>
+            <div className={styles.paneHead}>
+              <span className={styles.paneTitle}>Hostel Geysers</span>
+              <span className={`${styles.paneVerdict} ${coordinated ? styles.emerald : styles.crimson}`}>
+                [45°C, 60°C]
               </span>
-            ))}
-
-            <div className={styles.capLineHostel} style={{ bottom: `${capBottomPct}%` }}>
-              <span className={styles.capLineHostelTag}>25 kW FEEDER CAP</span>
             </div>
 
-            {slots.map((slot) => {
-              const total = slot.lights + slot.ev + slot.geysers + slot.pump + slot.laundry;
-              const over = total > 25;
-              const segHeight = (kw: number) =>
-                animateZero || kw === 0 ? "0%" : `${(kw / maxKwScale) * 100}%`;
-
-              return (
-                <div key={slot.time} className={styles.stackCol}>
-                  <div className={`${styles.stackTotalTag} ${over ? styles.textCrimson : styles.textEmerald}`}>
-                    {total.toFixed(1)} kW
+            <div className={styles.thermoPair}>
+              {[
+                { name: "Geyser 1", t: g1 },
+                { name: "Geyser 2", t: g2 },
+              ].map((g) => {
+                const ok = g.t >= 45 && g.t <= 60;
+                return (
+                  <div key={g.name} className={styles.thermoCol}>
+                    <span className={styles.statLabel}>{g.name}</span>
+                    <div className={styles.thermoTube}>
+                      <div className={styles.thermoBand} style={{ bottom: "20%", height: "60%" }} />
+                      <div
+                        className={styles.thermoFill}
+                        style={{
+                          height: `${animateZero ? 10 : tempPct(g.t)}%`,
+                          backgroundColor: ok ? "#22c55e" : "#ef4444",
+                        }}
+                      />
+                    </div>
+                    <span className={`${styles.thermoNum} ${ok ? styles.emerald : styles.crimson}`}>
+                      {g.t.toFixed(2)}°C
+                    </span>
                   </div>
-                  <div className={styles.stackBarWrap} style={{ height: "100%" }}>
-                    <div
-                      className={styles.stackSeg}
-                      style={{ height: segHeight(slot.lights), backgroundColor: "#52525b" }}
-                    >
-                      {slot.lights}
-                    </div>
-                    <div
-                      className={styles.stackSeg}
-                      style={{
-                        height: segHeight(slot.ev),
-                        backgroundColor: over ? "#ef4444" : "#38bdf8",
-                        color: over ? "#ffffff" : "#031520",
-                      }}
-                    >
-                      {slot.ev > 0 ? `EV ${slot.ev}` : ""}
-                    </div>
-                    <div
-                      className={styles.stackSeg}
-                      style={{
-                        height: segHeight(slot.geysers),
-                        backgroundColor: "#f59e0b",
-                        color: "#1b1002",
-                      }}
-                    >
-                      {slot.geysers > 0 ? `G ${slot.geysers}` : ""}
-                    </div>
-                    <div
-                      className={styles.stackSeg}
-                      style={{ height: segHeight(slot.pump), backgroundColor: "#a855f7" }}
-                    >
-                      {slot.pump > 0 ? `P ${slot.pump}` : ""}
-                    </div>
-                    <div
-                      className={styles.stackSeg}
-                      style={{
-                        height: segHeight(slot.laundry),
-                        backgroundColor: "#22c55e",
-                        color: "#02130a",
-                      }}
-                    >
-                      {slot.laundry > 0 ? `L ${slot.laundry}` : ""}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
+        </div>
+      </div>
 
-          <div className={styles.stackTimes}>
-            {slots.map((s) => (
-              <span key={s.time}>{s.time} IST</span>
-            ))}
-          </div>
-        </section>
-
-        {/* Right: Dual vertical thermometer gauges */}
-        <section className={styles.panel}>
-          <div className={styles.panelHead}>
-            <h2 className={styles.panelTitle}>Hostel Thermal Gauges</h2>
-            <span className={`${styles.statusBadge} ${isCoordinated ? styles.badgeEmerald : styles.badgeCrimson}`}>
-              [45°C, 60°C] Band
-            </span>
-          </div>
-
-          <div className={styles.thermoGrid}>
-            {[
-              { name: "Geyser Tank 1", temp: geyser1Temp },
-              { name: "Geyser Tank 2", temp: geyser2Temp },
-            ].map((g) => {
-              const inBand = g.temp >= 45 && g.temp <= 60;
-              return (
-                <div key={g.name} className={styles.thermoCard}>
-                  <span className={styles.bayName}>{g.name}</span>
-                  <div className={styles.thermoTube}>
-                    <div
-                      className={styles.thermoSafeBand}
-                      style={{ bottom: `${bandBottomPct}%`, height: `${bandHeightPct}%` }}
-                    />
-                    <div
-                      className={styles.thermoMercury}
-                      style={{
-                        height: `${animateZero ? 10 : tempToPct(g.temp)}%`,
-                        backgroundColor: inBand ? "#22c55e" : "#ef4444",
-                      }}
-                    />
-                  </div>
-                  <div className={`${styles.thermoTemp} ${inBand ? styles.textEmerald : styles.textCrimson}`}>
-                    {g.temp.toFixed(2)}°C
-                  </div>
-                  <span className={`${styles.bayState} ${inBand ? styles.textEmerald : styles.textCrimson}`}>
-                    {inBand ? "IN BAND [45, 60]" : "OUT OF BAND"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className={styles.footnote}>
-            <span>Coordinated tanks hold 45.00-45.13°C while un-stacking EV + Pump + Laundry</span>
-          </div>
-        </section>
+      <div className={styles.stageFoot}>
+        <span>Coordinated thermal band holds 45.00-45.13°C</span>
+        <span>EV + Thermal + Atomic + Fixed under 25 kW</span>
       </div>
     </div>
   );
 }
 
-const SCENE_TITLES: Record<SceneId, { eyebrow: string; title: string; lead: string }> = {
+const SCENE_COPY: Record<SceneId, { tag: string; title: string; lead: string }> = {
   1: {
-    eyebrow: "Scene 1 of 5 · Shared Feeder Benchmark",
-    title: "Four Dispatch Modes on a 20 kW Transformer",
-    lead: "Independent charging trips the breaker at 50 kW; ASAP strands 2 bays; Pure Carbon strands all 6 at Hour 2; Heliotrope delivers 4.0 kWh to all 6 bays at 18 kW safe.",
+    tag: "01 / 05",
+    title: "Four modes on one 20 kW feeder.",
+    lead: "Independent charging trips at 50 kW. Heliotrope delivers 4.0 kWh to every bay at 18 kW safe.",
   },
   2: {
-    eyebrow: "Scene 2 of 5 · Discrete Packing Cliff",
-    title: "Why 6 kWh Fails Even When 36 <= 36",
-    lead: "Continuous fluid math assumes 18 kW x 2 h = 36 kWh, but two 8 kW chargers plus 2 kW lights leave a 2 kW stranded gap in every 20 kW slot, capping usable capacity at 32 kWh.",
+    tag: "02 / 05",
+    title: "Why 6 kWh fails even when 36 <= 36.",
+    lead: "Two 8 kW chargers plus 2 kW lights leave a 2 kW stranded gap per slot, capping usable 0-2h capacity at 32 kWh.",
   },
   3: {
-    eyebrow: "Scene 3 of 5 · MPERC Time-of-Day Arbitrage",
-    title: "Balanced Mode Shift: -₹22.40 for +32 g CO2",
-    lead: "Shifting one 8 kWh flex block from Morning Peak (08:30 IST, ₹8.40/kWh) to Solar (10:00 IST, ₹5.60/kWh) cuts cost by 6.5% with less than 1% carbon delta.",
+    tag: "03 / 05",
+    title: "MPERC ToD balanced shift: -₹22.40 for +32 g CO2.",
+    lead: "Moving one 8 kWh flex block from 08:30 Morning Peak (₹8.40) to 10:00 Solar (₹5.60) trims tariff cost by 6.5%.",
   },
   4: {
-    eyebrow: "Scene 4 of 5 · Rolling Horizon Recovery",
-    title: "Commitment-Frozen Missed-Start Recovery (Plan v1 -> v2)",
-    lead: "When Bay 1 misses Slot 0, already-committed bays lock in place with zero churn while Bay 1 slides cleanly into Slot 1 headroom at 18 kW safe.",
+    tag: "04 / 05",
+    title: "Commitment-frozen missed-start recovery.",
+    lead: "When Bay 1 misses Slot 0, already-committed bays freeze with zero churn while Bay 1 slides into Slot 1 at 18 kW safe.",
   },
   5: {
-    eyebrow: "Scene 5 of 5 · Campus Microgrid Unification",
-    title: "Unified Campus Hostel Mixed Feeder (25 kW Cap)",
-    lead: "Coordinating EV chargers, hostel thermal geysers, water pump, and laundry un-stacks a 31 kW overload down to 25 kW safe while holding tanks inside [45°C, 60°C].",
+    tag: "05 / 05",
+    title: "Unified campus hostel mixed feeder.",
+    lead: "EVs, thermal geysers, water pump, and laundry un-stack from 31 kW overload to 25 kW safe inside [45°C, 60°C].",
   },
 };
 
@@ -1306,7 +1063,7 @@ export default function PitchVisuals() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [triggerReplay]);
 
-  const meta = SCENE_TITLES[scene];
+  const copy = SCENE_COPY[scene];
 
   return (
     <div className={styles.shell}>
@@ -1314,10 +1071,7 @@ export default function PitchVisuals() {
 
       <div className={styles.workspace}>
         <header className={styles.topBar}>
-          <div className={styles.brandGroup}>
-            <span className={styles.brand}>Heliotrope</span>
-            <span className={styles.routeTag}>IIT Indore · Stage Deck</span>
-          </div>
+          <span className={styles.brand}>Heliotrope</span>
 
           <nav className={styles.sceneNav} aria-label="Presentation scenes">
             {SCENES.map((item) => (
@@ -1329,34 +1083,21 @@ export default function PitchVisuals() {
                 onClick={() => setScene(item.id)}
               >
                 <span className={styles.sceneNum}>{item.id}</span>
-                <span className={styles.sceneShortLabel}>{item.short}</span>
+                <span className={styles.sceneName}>{item.name}</span>
               </button>
             ))}
           </nav>
 
-          <div className={styles.topRight}>
-            <Link href="/dashboard/coordinator?source=india" className={styles.coordLink}>
-              <span>Open Live Coordinator</span>
-              <ArrowRightIcon />
-            </Link>
-          </div>
+          <Link href="/dashboard/coordinator?source=india" className={styles.coordLink}>
+            <span>Open Live Coordinator</span>
+            <ArrowRightIcon />
+          </Link>
         </header>
 
-        <section className={styles.sceneHeader}>
-          <div className={styles.sceneTitleBlock}>
-            <div className={styles.eyebrowRow}>
-              <span className={styles.eyebrow}>{meta.eyebrow}</span>
-              <span className={styles.keyHint}>ArrowLeft / ArrowRight switch · Space replay</span>
-            </div>
-            <h1>{meta.title}</h1>
-            <p className={styles.sceneLead}>{meta.lead}</p>
-          </div>
-
-          <div className={styles.headerActions}>
-            <button type="button" className={styles.secondaryBtn} onClick={triggerReplay}>
-              Replay Scene (Space)
-            </button>
-          </div>
+        <section className={styles.slideHeader}>
+          <span className={styles.slideIndex}>{copy.tag}</span>
+          <h1>{copy.title}</h1>
+          <p className={styles.slideLead}>{copy.lead}</p>
         </section>
 
         <main>
