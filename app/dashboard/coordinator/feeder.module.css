@@ -512,12 +512,13 @@
 }
 .chargeTrack span { display: block; height: 100%; border-radius: 9999px; }
 
-.independent { background: var(--slate); }
+.independent { background: rgba(239, 68, 68, 0.52); }
+.legend .independent { background: #ef4444; }
 .coordinated { background: var(--sky); }
 .revised { background: var(--lime); }
 .replannedBar { background: var(--teal); }
-.asap { background: #3f3f46; border: 1px solid #71717a; }
-.chargeTrack .asap { background: #71717a; border: 0; }
+.asap { background: #d4d4d8; }
+.chargeTrack .asap { background: #a1a1aa; }
 
 .guaranteeCost {
   margin-top: 0.85rem;
@@ -590,13 +591,13 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   border-right: 1px solid rgba(255, 255, 255, 0.04);
 }
 .column i {
   position: relative;
-  flex-basis: 18%;
-  min-width: 2px;
+  flex-basis: 20%;
+  min-width: 3px;
   border-radius: 2px 2px 0 0;
 }
 .column i b {
