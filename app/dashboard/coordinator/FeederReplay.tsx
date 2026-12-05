@@ -818,22 +818,30 @@ export default function FeederReplay() {
               </div>}
               {!campus && (
               <div>
-                <span>Hour-2 readiness (≥ 4 kWh)</span>
+                <span>Hour-2 readiness</span>
                 <strong>{readyBays === null ? "—" : `${readyBays} / ${replay.early_departure?.bays.length ?? 6} bays`}</strong>
-                <small>{activeDepPlan?.stranded_bays_at_checkpoint != null ? `${activeDepPlan.stranded_bays_at_checkpoint} stranded at Hour 2` : "All bays due at Hour 2"}</small>
+                <small>
+                  {activeDepPlan?.stranded_bays_at_checkpoint != null
+                    ? `${activeDepPlan.stranded_bays_at_checkpoint} stranded · ≥ 4 kWh floor`
+                    : "All bays due at Hour 2"}
+                </small>
               </div>
               )}
               <div>
                 <span>Delta vs. ASAP</span>
                 <strong className={styles.deltaValue}>
-                  {co2Diff === null || costDiff === null
-                    ? "—"
-                    : `CO₂: ${signedKg(co2Diff)} · Cost: ${signedInr(costDiff)}`}
+                  {co2Diff === null || costDiff === null ? "—" : (
+                    <>
+                      {signedKg(co2Diff)} CO₂
+                      <br />
+                      {signedInr(costDiff)}
+                    </>
+                  )}
                 </strong>
                 <small>
                   {usingGuarantee && readinessCost !== null
-                    ? `Readiness cost: ${signedKg(readinessCost)} CO₂ vs. pausable reference`
-                    : `${carbonTypeLabel(replay.carbon)} · ${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC`}
+                    ? `Readiness cost: ${signedKg(readinessCost)} CO₂ vs. pausable`
+                    : `${carbonTypeLabel(replay.carbon)} (${clock(replay.carbon.window_start)}–${clock(replay.carbon.window_end)} UTC)`}
                 </small>
               </div>
             </div>
