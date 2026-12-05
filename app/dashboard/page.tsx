@@ -1222,14 +1222,19 @@ export default function Dashboard() {
       {needsOnboarding && <Onboarding user={user} onDone={() => void loadAll(user)} />}
       {/* inert: while the wizard is open the page behind it must not take focus or be read out */}
       <div inert={needsOnboarding} className="mx-auto max-w-7xl px-4 py-4 sm:px-10 sm:py-6 lg:px-16">
-        <header className="flex items-center justify-between">
-          <Link href="/" className="inline-flex min-h-11 items-center text-[13px] font-semibold uppercase tracking-[0.28em]">Heliotrope</Link>
-          <div className="relative flex items-center gap-3">
+        <header className="flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link href="/" className="inline-flex min-h-11 items-center whitespace-nowrap text-[13px] font-semibold uppercase tracking-[0.28em] text-white">Heliotrope</Link>
+            <span className="hidden whitespace-nowrap rounded-full border border-white/10 px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.14em] text-zinc-500 sm:inline-block">
+              Household dashboard
+            </span>
+          </div>
+          <div className="relative flex min-w-0 items-center gap-3">
             <Link
               href="/dashboard/coordinator"
-              className="hidden items-center gap-1.5 rounded-full border border-white/15 px-3.5 py-1.5 text-[12px] font-medium text-zinc-300 transition hover:border-white/35 hover:text-white sm:inline-flex"
+              className="hidden whitespace-nowrap text-[13px] text-zinc-400 transition hover:text-white sm:inline"
             >
-              Feeder coordinator →
+              Feeder coordinator
             </Link>
             <span
               role="status"
@@ -1253,11 +1258,11 @@ export default function Dashboard() {
               // eslint-disable-next-line @next/next/no-img-element
               <img src={(profile?.photo_url ?? user.photoURL)!} alt="" referrerPolicy="no-referrer" className="h-8 w-8 rounded-full bg-white/10 object-cover" />
             ) : null}
-            <span className="max-w-40 truncate text-[13px] text-zinc-300">{profile?.display_name ?? user.displayName ?? user.email}</span>
+            <span className="max-w-40 truncate text-[13px] text-zinc-400">{profile?.display_name ?? user.displayName ?? user.email}</span>
             <button
               onClick={() => setMenuOpen((v) => !v)}
               aria-label="Account menu"
-              className="grid h-11 w-11 cursor-pointer place-items-center text-lg leading-none text-zinc-300 transition hover:text-white active:scale-95"
+              className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-lg leading-none text-zinc-400 transition hover:bg-white/[0.06] hover:text-white active:scale-95"
             >
               ⋮
             </button>
