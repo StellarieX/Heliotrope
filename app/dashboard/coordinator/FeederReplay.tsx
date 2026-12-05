@@ -812,7 +812,13 @@ export default function FeederReplay() {
           {!loading && replay && activeCoordinated && independent && asap && !error && <>
             <div className={styles.readout}>
               <div><span>Independent peak</span><strong>{independent.metrics.peak_kw} kW</strong><small className={styles.limit}>{independent.metrics.capacity_violations * replay.slot_minutes} minutes over limit</small></div>
-              <div><span>Coordinated peak</span><strong>{hasPlan ? `${activeCoordinated.metrics.peak_kw} kW` : "—"}</strong><small>{hasPlan ? `${activeCoordinated.metrics.capacity_violations * replay.slot_minutes} minutes over limit` : activeCoordinated.status}</small></div>
+              <div>
+                <span>Coordinated peak</span>
+                <strong>{hasPlan ? `${activeCoordinated.metrics.peak_kw} kW` : "—"}</strong>
+                <small className={hasPlan && activeCoordinated.metrics.capacity_violations === 0 ? styles.readyText : undefined}>
+                  {hasPlan ? `${activeCoordinated.metrics.capacity_violations * replay.slot_minutes} minutes over limit` : activeCoordinated.status}
+                </small>
+              </div>
               {replay.headroom_freed_kw != null && <div>
                 <span>Feeder headroom freed</span><strong>{replay.headroom_freed_kw} kW</strong><small>Peak demand avoided</small>
               </div>}
@@ -820,7 +826,9 @@ export default function FeederReplay() {
               <div>
                 <span>Hour-2 readiness</span>
                 <strong>{readyBays === null ? "—" : `${readyBays} / ${replay.early_departure?.bays.length ?? 6} bays`}</strong>
-                <small>
+                <small className={activeDepPlan?.stranded_bays_at_checkpoint != null
+                  ? activeDepPlan.stranded_bays_at_checkpoint === 0 ? styles.readyText : styles.strandedText
+                  : undefined}>
                   {activeDepPlan?.stranded_bays_at_checkpoint != null
                     ? `${activeDepPlan.stranded_bays_at_checkpoint} stranded · ≥ 4 kWh floor`
                     : "All bays due at Hour 2"}
@@ -832,9 +840,12 @@ export default function FeederReplay() {
                 <strong className={styles.deltaValue}>
                   {co2Diff === null || costDiff === null ? "—" : (
                     <>
-                      {signedKg(co2Diff)} CO₂
-                      <br />
-                      {signedInr(costDiff)}
+                      <em className={`${styles.deltaLine} ${co2Diff < -0.0005 ? styles.deltaGood : co2Diff > 0.0005 ? styles.deltaCost : ""}`}>
+                        {signedKg(co2Diff)} CO₂
+                      </em>
+                      <em className={`${styles.deltaLine} ${costDiff < -0.005 ? styles.deltaGood : costDiff > 0.005 ? styles.deltaCost : ""}`}>
+                        {signedInr(costDiff)}
+                      </em>
                     </>
                   )}
                 </strong>
