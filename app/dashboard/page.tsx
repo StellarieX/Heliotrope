@@ -1225,6 +1225,12 @@ export default function Dashboard() {
         <header className="flex items-center justify-between">
           <Link href="/" className="inline-flex min-h-11 items-center text-[13px] font-semibold uppercase tracking-[0.28em]">Heliotrope</Link>
           <div className="relative flex items-center gap-3">
+            <Link
+              href="/dashboard/coordinator"
+              className="hidden items-center gap-1.5 rounded-full border border-white/15 px-3.5 py-1.5 text-[12px] font-medium text-zinc-300 transition hover:border-white/35 hover:text-white sm:inline-flex"
+            >
+              Feeder coordinator →
+            </Link>
             <span
               role="status"
               title={
@@ -1260,6 +1266,12 @@ export default function Dashboard() {
                 <button aria-label="Close menu" onClick={() => setMenuOpen(false)} className="fixed inset-0 z-10 cursor-default" />
                 <div className="absolute right-0 top-10 z-20 w-44 overflow-hidden rounded-xl border border-white/10 bg-[#111] shadow-xl shadow-black/50">
                   <Link
+                    href="/dashboard/coordinator"
+                    className="block px-4 py-2.5 text-[13px] text-zinc-300 transition hover:bg-white/5 hover:text-white"
+                  >
+                    Feeder coordinator
+                  </Link>
+                  <Link
                     href="/account"
                     className="block px-4 py-2.5 text-[13px] text-zinc-300 transition hover:bg-white/5 hover:text-white"
                   >
@@ -1293,6 +1305,12 @@ export default function Dashboard() {
           {profile?.place ? `${profile.place}${profile.rooms ? ` · ${profile.rooms} rooms` : ""} — ` : ""}
           add your loads, then schedule them into the cleanest hours.
         </p>
+        <Link
+          href="/dashboard/coordinator"
+          className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-[12px] font-medium text-zinc-300 transition hover:border-white/35 hover:text-white sm:hidden"
+        >
+          Feeder coordinator →
+        </Link>
 
         {(backend === "waking" || backend === "offline") && (
           <div role="status" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/25 bg-amber-400/[0.04] px-5 py-4">
