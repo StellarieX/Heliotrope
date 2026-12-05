@@ -693,7 +693,7 @@
 
 .lower {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.85rem;
   margin-top: 0.85rem;
 }
@@ -763,7 +763,35 @@
 .disruption {
   border-color: rgba(190, 242, 100, 0.22);
   background: rgba(190, 242, 100, 0.03);
+  padding: 1rem 1.25rem;
 }
+
+.disruptionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+}
+
+.disruptionBar p {
+  margin-top: 0.2rem;
+}
+
+.compactBtn {
+  min-height: 2.2rem;
+  padding: 0.4rem 1rem;
+  border-radius: 9999px;
+  border: 0;
+  background: #ffffff;
+  color: #000000;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.compactBtn:hover:not(:disabled) { background: #e4e4e7; }
 
 .disruption p,
 .dispatch p {

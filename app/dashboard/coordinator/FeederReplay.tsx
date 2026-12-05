@@ -909,9 +909,13 @@ export default function FeederReplay() {
                 </table></div>}
               </section>
               {hasPlan && !campus && <section className={styles.disruption} aria-labelledby="feeder-recovery-title">
-                <h2 id="feeder-recovery-title">Missed-start recovery</h2>
-                <p>Replay a charger failing to start under the active policy. See which bays move and which keep their committed slots.</p>
-                <button type="button" className={styles.primaryBtn} onClick={() => update({ disruption: !recovery })}>{recovery ? "Reset replay" : "Simulate missed start"}</button>
+                <div className={styles.disruptionBar}>
+                  <div>
+                    <h2 id="feeder-recovery-title">Missed-start recovery</h2>
+                    <p>Replay a charger failing to start under the active policy and see which bays stay frozen.</p>
+                  </div>
+                  <button type="button" className={styles.compactBtn} onClick={() => update({ disruption: !recovery })}>{recovery ? "Reset replay" : "Simulate missed start"}</button>
+                </div>
                 {recovery && <div className={styles.event} role="status">
                   <strong>{bay(recovery.job_id)} missed its {clock(recovery.missed_start)} UTC start.</strong>
                   {"changes" in recovery ? <>
