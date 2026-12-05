@@ -249,6 +249,14 @@ function DepartureComparison({ departure, slotMinutes, slotCount, targetKwh }: {
   );
 }
 
+function SectionDivider({ label }: { label: string }) {
+  return (
+    <div className={styles.sectionDivider}>
+      <span>{label}</span>
+    </div>
+  );
+}
+
 function FrontierPanel({ frontier }: { frontier: ReadinessFrontier }) {
   const scale = Math.max(1, ...frontier.points.map((point) => point.co2_kg ?? 0));
   return (
@@ -835,20 +843,31 @@ export default function FeederReplay() {
               {replay.diagnostic ? <p>The bays need <strong>{replay.required_kwh} kWh</strong> by {clock(replay.deadline)} UTC. The feeder can supply at most <strong>{replay.diagnostic.available_kwh} kWh</strong> to the bays in that window. A {replay.diagnostic.extension_minutes}-minute extension returned <strong>{replay.diagnostic.retest_status.toLowerCase()}</strong>.</p> : <p>{activeCoordinated.reason}</p>}
             </section>}
 
-            {replay.readiness_frontier && <FrontierPanel frontier={replay.readiness_frontier} />}
-            {replay.early_departure && <DepartureComparison
-              departure={replay.early_departure}
-              slotMinutes={replay.slot_minutes}
-              slotCount={replay.slots.length}
-              targetKwh={replay.required_kwh / replay.early_departure.bays.length}
-            />}
-            {replay.early_departure && <ComparisonMatrix replay={replay} />}
+            {replay.readiness_frontier && <>
+              <SectionDivider label="Readiness & Packing Cliff" />
+              <FrontierPanel frontier={replay.readiness_frontier} />
+            </>}
+            {replay.early_departure && <>
+              <SectionDivider label="Early Departure Stress Test" />
+              <DepartureComparison
+                departure={replay.early_departure}
+                slotMinutes={replay.slot_minutes}
+                slotCount={replay.slots.length}
+                targetKwh={replay.required_kwh / replay.early_departure.bays.length}
+              />
+            </>}
+            {replay.early_departure && replay.comparison.guaranteed && <>
+              <SectionDivider label="Four-Strategy Benchmark" />
+              <ComparisonMatrix replay={replay} />
+            </>}
+            <SectionDivider label="Feeder Profile & Grid Signals" />
             <FeederChart
               replay={replay}
               activeCoordinated={activeCoordinated}
               activeLabel={usingGuarantee ? "Minimum-charge guarantee" : objectiveLabels[replay.objective]}
               usingGuarantee={usingGuarantee}
             />
+            <SectionDivider label={campus ? "Dispatch Schedule" : "Schedule & Disruption Recovery"} />
             <div className={styles.lower}>
               <section className={styles.dispatch} aria-labelledby="feeder-plan-title">
                 <div className={styles.plotHeader}>

@@ -386,6 +386,30 @@
 .readyText { color: var(--lime); font-weight: 500; }
 .strandedText { color: var(--red); font-weight: 500; }
 
+.sectionDivider {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin: 2rem 0 0.85rem;
+  min-width: 0;
+}
+.sectionDivider span {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sectionDivider::after {
+  content: "";
+  flex: 1;
+  min-width: 1.5rem;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .panel,
 .frontier,
 .departure,
@@ -396,6 +420,14 @@
   border: 1px solid var(--rule);
   background: var(--surface);
   padding: 1.25rem;
+}
+
+.sectionDivider + .frontier,
+.sectionDivider + .departure,
+.sectionDivider + .matrix,
+.sectionDivider + .plotPanel,
+.sectionDivider + .lower {
+  margin-top: 0;
 }
 
 .panelDesc {
@@ -796,6 +828,7 @@
 
 @media (max-width: 520px) {
   .workspace { padding: 0.75rem 1rem 2.75rem; }
+  .sectionDivider { margin: 1.5rem 0 0.7rem; }
   .userChip { display: none; }
   .routeTag { display: none; }
   .segmented { border-radius: 1rem; width: 100%; }
