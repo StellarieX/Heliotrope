@@ -186,7 +186,7 @@ function ArrowRightIcon() {
 
 /* ---------------- SCENE 1 ---------------- */
 function Scene1Feeder({ replayKey }: { replayKey: number }) {
-  const [mode, setMode] = useState<Scene1Mode>("heliotrope");
+  const [mode, setMode] = useState<Scene1Mode>("independent");
   const [storyPlaying, setStoryPlaying] = useState(false);
   const animateZero = useReplayPulse(`${replayKey}-${mode}`);
 
@@ -378,7 +378,7 @@ function Scene1Feeder({ replayKey }: { replayKey: number }) {
 
 /* ---------------- SCENE 2 ---------------- */
 function Scene2PackingCliff({ replayKey }: { replayKey: number }) {
-  const [floor, setFloor] = useState<FloorOption>(6);
+  const [floor, setFloor] = useState<FloorOption>(0);
   const animateZero = useReplayPulse(`${replayKey}-${floor}`);
 
   const demand = 6 * floor;
@@ -524,7 +524,7 @@ function Scene2PackingCliff({ replayKey }: { replayKey: number }) {
 
 /* ---------------- SCENE 3 ---------------- */
 function Scene3TodShift({ replayKey }: { replayKey: number }) {
-  const [mode, setMode] = useState<Scene3Mode>("balanced");
+  const [mode, setMode] = useState<Scene3Mode>("carbon");
 
   useEffect(() => {
     if (replayKey === 0) return;
@@ -539,6 +539,7 @@ function Scene3TodShift({ replayKey }: { replayKey: number }) {
   const animCost = useAnimatedNumber(mode === "balanced" ? 324.8 : 347.2);
   const animCo2 = useAnimatedNumber(mode === "balanced" ? 3.344 : 3.312);
   const activeCol = mode === "balanced" ? 9 : 6;
+  const isBalanced = mode === "balanced";
 
   return (
     <div className={styles.stage}>
@@ -547,7 +548,7 @@ function Scene3TodShift({ replayKey }: { replayKey: number }) {
           <button
             type="button"
             className={styles.segmentedBtn}
-            aria-pressed={mode === "carbon"}
+            aria-pressed={!isBalanced}
             onClick={() => setMode("carbon")}
           >
             Minimize CO2
@@ -555,31 +556,55 @@ function Scene3TodShift({ replayKey }: { replayKey: number }) {
           <button
             type="button"
             className={styles.segmentedBtn}
-            aria-pressed={mode === "balanced"}
+            aria-pressed={isBalanced}
             onClick={() => setMode("balanced")}
           >
             Balanced CO2 + ₹
           </button>
         </div>
 
-        <div className={styles.todInlineStats}>
-          <span>
-            <span className={styles.statLabel}>Cost</span>
-            <strong className={`${styles.statValue} ${mode === "balanced" ? styles.emerald : styles.amber}`}>
-              ₹{animCost.toFixed(2)}
-            </strong>
-          </span>
-          <span>
-            <span className={styles.statLabel}>CO2</span>
-            <strong className={styles.statValue}>{animCo2.toFixed(3)} kg</strong>
-          </span>
-          <span className={styles.statSub}>
-            {mode === "balanced" ? "-₹22.40 vs Carbon | -₹67.20 vs ASAP · +32 g CO2" : "Flex block at 08:30 Peak (₹8.40/kWh)"}
-          </span>
-        </div>
+        <span className={`${styles.paneVerdict} ${isBalanced ? styles.emerald : styles.amber}`}>
+          {isBalanced ? "Shifted to 10:00 Solar (₹5.60/kWh)" : "Parked at 08:30 Peak (₹8.40/kWh)"}
+        </span>
       </div>
 
       <div className={styles.stageBody}>
+        <div className={styles.statStrip}>
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Tariff Cost</span>
+            <strong className={`${styles.statValue} ${isBalanced ? styles.emerald : styles.amber}`}>
+              ₹{animCost.toFixed(2)}
+            </strong>
+            <span className={styles.statSub}>
+              {isBalanced ? "-₹22.40 vs Carbon | -₹67.20 vs ASAP" : "₹347.20 baseline"}
+            </span>
+          </div>
+
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Grid CO2</span>
+            <strong className={styles.statValue}>{animCo2.toFixed(3)} kg</strong>
+            <span className={styles.statSub}>
+              {isBalanced ? "+32 g CO2 (+0.97%)" : "Minimum CO2"}
+            </span>
+          </div>
+
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Flex Block (8 kWh)</span>
+            <strong className={`${styles.statValue} ${isBalanced ? styles.emerald : styles.amber}`}>
+              {isBalanced ? "10:00 IST" : "08:30 IST"}
+            </strong>
+            <span className={styles.statSub}>
+              {isBalanced ? "Solar band · ₹5.60/kWh" : "Morning Peak · ₹8.40/kWh"}
+            </span>
+          </div>
+
+          <div className={styles.statItem}>
+            <span className={styles.statLabel}>Tariff Arbitrage</span>
+            <strong className={styles.statValue}>₹2.80 / kWh</strong>
+            <span className={styles.statSub}>-6.5% bill for +32 g CO2</span>
+          </div>
+        </div>
+
         <div className={styles.todGrid}>
           <div
             className={styles.todFlexOverlay}
@@ -627,7 +652,7 @@ function Scene3TodShift({ replayKey }: { replayKey: number }) {
 
 /* ---------------- SCENE 4 ---------------- */
 function Scene4Recovery({ replayKey }: { replayKey: number }) {
-  const [step, setStep] = useState<Scene4Step>(3);
+  const [step, setStep] = useState<Scene4Step>(1);
   const [autoRunning, setAutoRunning] = useState(false);
 
   const startSequence = useCallback(() => {
@@ -823,7 +848,7 @@ const HOSTEL_SLOTS: Record<
 };
 
 function Scene5HostelMixed({ replayKey }: { replayKey: number }) {
-  const [mode, setMode] = useState<Scene5Mode>("coordinated");
+  const [mode, setMode] = useState<Scene5Mode>("independent");
   const animateZero = useReplayPulse(replayKey, true);
 
   const coordinated = mode === "coordinated";

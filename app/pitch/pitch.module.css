@@ -586,13 +586,6 @@
 }
 
 /* Scene 3: ToD Shift (clean 12-column timeline) */
-.todInlineStats {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.5rem 2rem;
-}
-
 .todGrid {
   position: relative;
   display: grid;
@@ -660,7 +653,6 @@
 .todFlexBlock {
   width: 100%;
   height: 3rem;
-  margin-bottom: 2.2rem;
   border-radius: 0.3rem;
   display: flex;
   flex-direction: column;
