@@ -229,15 +229,22 @@
   font-size: 0.75rem;
 }
 
-.controls {
-  display: flex;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 1rem 1.5rem;
-  padding: 1.25rem 0 0.75rem;
+.controlBox {
+  margin: 1.25rem 0;
+  border-radius: 1.25rem;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  padding: 1.15rem 1.25rem;
 }
 
-.controls label,
+.controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 1rem 1.5rem;
+}
+
+.controls label > span,
 .controls legend,
 .solverOptions legend {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -251,6 +258,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+  min-width: 0;
   max-width: 100%;
 }
 
@@ -275,6 +283,7 @@
   border-radius: 9999px;
   border: 1px solid var(--rule);
   background: var(--surface-alt);
+  max-width: 100%;
 }
 
 .segmented button {
@@ -299,21 +308,34 @@
 }
 
 .selectInput {
-  min-height: 2.85rem;
-  padding: 0.45rem 0.95rem;
-  border-radius: 0.75rem;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.45rem 2.5rem 0.45rem 1.05rem;
+  border-radius: 9999px;
   border: 1px solid var(--rule);
-  background: var(--surface);
+  background-color: var(--surface-alt);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
   color: #ffffff;
-  font-size: 0.85rem;
+  font-family: inherit;
+  font-size: 0.84rem;
   font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
 }
+.selectInput:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.28); }
+.selectInput option { background: #111111; color: #ffffff; }
 
 .shell :is(button, select):disabled { opacity: 0.55; cursor: wait; }
 .shell :is(button, select, a, summary):focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 
 .solverOptions {
-  padding: 0 0 1.25rem;
+  margin-top: 1rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--rule-soft);
   font-size: 0.8125rem;
 }
 .solverOptions summary {
@@ -859,8 +881,9 @@
 
 .errorActions button { margin-top: 0; }
 
-@media (max-width: 780px) {
+@media (max-width: 900px) {
   .hero { flex-direction: column; align-items: stretch; }
+  .controls { grid-template-columns: minmax(0, 1fr); }
   .readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lower { grid-template-columns: minmax(0, 1fr); }
 }

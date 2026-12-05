@@ -739,57 +739,59 @@ export default function FeederReplay() {
           </div>
         </section>
 
-        <div className={styles.controls}>
-          <label><span id="feeder-scenario-label">Scenario</span>
-            <select
-              className={styles.selectInput}
-              aria-labelledby="feeder-scenario-label"
-              value={selection.scenario}
-              disabled={loading}
-              onChange={(e) => update({ scenario: e.target.value as FeederScenario })}
-            >
-              <option value="shared-feeder">Shared charging (6 h)</option>
-              <option value="short-deadline">All bays due in two hours</option>
-              <option value="campus-microgrid">Campus hostel feeder (mixed loads)</option>
-            </select>
-          </label>
-          <fieldset disabled={loading}>
-            <legend>Grid data</legend>
-            <div className={styles.segmented}>
-              <button type="button" aria-pressed={selection.source === "live"} onClick={() => update({ source: "live", disruption: selection.disruption })}>Live NESO now</button>
-              <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update({ source: "audited", disruption: selection.disruption })}>Audited Dec 1 actuals</button>
-              <button type="button" aria-pressed={selection.source === "india"} onClick={() => update({ source: "india", disruption: selection.disruption })}>India Western Grid (IN-WE)</button>
-            </div>
-          </fieldset>
-          <fieldset disabled={loading}>
-            <legend>Objective</legend>
-            <div className={`${styles.segmented} ${styles.objectives}`}>
-              {(["carbon", "balanced", "cost"] as const).map((objective) => (
-                <button key={objective} type="button" aria-pressed={selection.objective === objective}
-                  onClick={() => update({ objective })}>{objectiveLabels[objective]}</button>
-              ))}
-            </div>
-          </fieldset>
-          {selection.scenario !== "short-deadline" && (
+        <section className={styles.controlBox} aria-label="Simulation controls">
+          <div className={styles.controls}>
+            <label><span id="feeder-scenario-label">Scenario</span>
+              <select
+                className={styles.selectInput}
+                aria-labelledby="feeder-scenario-label"
+                value={selection.scenario}
+                disabled={loading}
+                onChange={(e) => update({ scenario: e.target.value as FeederScenario })}
+              >
+                <option value="shared-feeder">Shared charging (6 h)</option>
+                <option value="short-deadline">All bays due in two hours</option>
+                <option value="campus-microgrid">Campus hostel feeder (mixed loads)</option>
+              </select>
+            </label>
             <fieldset disabled={loading}>
-              <legend>Readiness policy</legend>
+              <legend>Grid data</legend>
               <div className={styles.segmented}>
-                <button type="button" aria-pressed={!selection.guarantee} onClick={() => update({ guarantee: false })}>Pure</button>
-                <button type="button" aria-pressed={selection.guarantee} onClick={() => update({ guarantee: true })}>Minimum-charge guarantee</button>
+                <button type="button" aria-pressed={selection.source === "live"} onClick={() => update({ source: "live", disruption: selection.disruption })}>Live NESO now</button>
+                <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update({ source: "audited", disruption: selection.disruption })}>Audited Dec 1 actuals</button>
+                <button type="button" aria-pressed={selection.source === "india"} onClick={() => update({ source: "india", disruption: selection.disruption })}>India Western Grid (IN-WE)</button>
               </div>
             </fieldset>
-          )}
-        </div>
-        <details className={styles.solverOptions}>
-          <summary>Solver options</summary>
-          <fieldset disabled={loading}>
-            <legend>Fairness objective</legend>
-            <div className={styles.segmented}>
-              <button type="button" aria-pressed={selection.fairness === "MAX"} onClick={() => update({ fairness: "MAX" })}>Worst-case delay</button>
-              <button type="button" aria-pressed={selection.fairness === "AVG"} onClick={() => update({ fairness: "AVG" })}>Average delay</button>
-            </div>
-          </fieldset>
-        </details>
+            <fieldset disabled={loading}>
+              <legend>Objective</legend>
+              <div className={`${styles.segmented} ${styles.objectives}`}>
+                {(["carbon", "balanced", "cost"] as const).map((objective) => (
+                  <button key={objective} type="button" aria-pressed={selection.objective === objective}
+                    onClick={() => update({ objective })}>{objectiveLabels[objective]}</button>
+                ))}
+              </div>
+            </fieldset>
+            {selection.scenario !== "short-deadline" && (
+              <fieldset disabled={loading}>
+                <legend>Readiness policy</legend>
+                <div className={styles.segmented}>
+                  <button type="button" aria-pressed={!selection.guarantee} onClick={() => update({ guarantee: false })}>Pure</button>
+                  <button type="button" aria-pressed={selection.guarantee} onClick={() => update({ guarantee: true })}>Minimum-charge guarantee</button>
+                </div>
+              </fieldset>
+            )}
+          </div>
+          <details className={styles.solverOptions}>
+            <summary>Solver options</summary>
+            <fieldset disabled={loading}>
+              <legend>Fairness objective</legend>
+              <div className={styles.segmented}>
+                <button type="button" aria-pressed={selection.fairness === "MAX"} onClick={() => update({ fairness: "MAX" })}>Worst-case delay</button>
+                <button type="button" aria-pressed={selection.fairness === "AVG"} onClick={() => update({ fairness: "AVG" })}>Average delay</button>
+              </div>
+            </fieldset>
+          </details>
+        </section>
 
         <div aria-busy={loading}>
           {loading && <p role="status" className={styles.status}>Loading grid data and running the feeder comparison…</p>}
