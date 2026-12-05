@@ -39,7 +39,7 @@ function readSelection(query: string): ReplaySelection {
     fairness: params.get("fairness") === "AVG" ? "AVG" : "MAX",
     disruption: scenario !== "campus-microgrid" && params.get("disruption") === "true",
     guarantee: scenario !== "short-deadline" && params.get("guarantee") === "true",
-    source: source === "audited" || source === "india" ? source : "live",
+    source: source === "live" || source === "audited" ? source : "india",
   };
 }
 
@@ -757,9 +757,9 @@ export default function FeederReplay() {
             <fieldset disabled={loading}>
               <legend>Grid data</legend>
               <div className={styles.segmented}>
+                <button type="button" aria-pressed={selection.source === "india"} onClick={() => update({ source: "india", disruption: selection.disruption })}>India Western Grid (IN-WE)</button>
                 <button type="button" aria-pressed={selection.source === "live"} onClick={() => update({ source: "live", disruption: selection.disruption })}>Live NESO now</button>
                 <button type="button" aria-pressed={selection.source === "audited"} onClick={() => update({ source: "audited", disruption: selection.disruption })}>Audited Dec 1 actuals</button>
-                <button type="button" aria-pressed={selection.source === "india"} onClick={() => update({ source: "india", disruption: selection.disruption })}>India Western Grid (IN-WE)</button>
               </div>
             </fieldset>
             <fieldset disabled={loading}>
