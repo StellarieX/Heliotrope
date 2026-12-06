@@ -908,7 +908,9 @@ def _solve_replay(
         "early_departure": early_departure,
     }
     if scenario == "shared-feeder":
-        payload["readiness_frontier"] = compute_readiness_frontier(merged, rates_inr, accounting_intensities)
+        frontier = compute_readiness_frontier(merged, rates_inr, accounting_intensities)
+        if frontier is not None:
+            payload["readiness_frontier"] = frontier
     if campus:
         payload["thermal_comfort_band_c"] = [CAMPUS_THERMAL_MIN_C, CAMPUS_THERMAL_MAX_C]
     if guarantee and guaranteed_res is not None and merged_guaranteed is not None:

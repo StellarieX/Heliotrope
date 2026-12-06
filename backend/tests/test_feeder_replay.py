@@ -11,6 +11,7 @@ import pytest
 
 from app.domain.carbon import Quality
 from app.domain.coordination import FairnessMode
+from app.domain.scheduling import ScheduleStatus
 from app.main import app
 from app.services import feeder_readiness, feeder_replay, feeder_snapshot
 
@@ -761,3 +762,30 @@ def test_campus_microgrid_joint_dispatch(client, guarantee):
                         assert job["scheduled_end"] <= checkpoint
                     else:
                         assert job["scheduled_start"] >= checkpoint
+
+
+def test_readiness_frontier_accepts_feasible_without_500(client, monkeypatch):
+    _publish_india_fixture(monkeypatch)
+    feeder_replay.clear_replay_cache()
+    real_schedule = feeder_readiness.PausableChargingScheduler.schedule
+
+    def feasible_at_four(self, scheduler_input):
+        result = real_schedule(self, scheduler_input)
+        if self.minimum_kwh == 4 and result.status is ScheduleStatus.OPTIMAL:
+            result = result.model_copy(update={"status": ScheduleStatus.FEASIBLE})
+        return result
+
+    monkeypatch.setattr(feeder_readiness.PausableChargingScheduler, "schedule", feasible_at_four)
+    response = client.get("/api/v1/coordination/replay?source=india")
+    assert response.status_code == 200
+    frontier = response.json()["readiness_frontier"]
+    assert frontier["max_feasible_kwh"] == 4
+    assert frontier["discrete_cliff_kwh"] == 6
+    assert [point["status"] for point in frontier["points"]] == [
+        "OPTIMAL",
+        "OPTIMAL",
+        "FEASIBLE",
+        "INFEASIBLE",
+        "INFEASIBLE",
+    ]
+

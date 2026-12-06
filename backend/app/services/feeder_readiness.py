@@ -126,7 +126,7 @@ def compute_readiness_frontier(
     merged: SchedulerInput,
     rates_inr_per_kwh: Sequence[float],
     accounting_intensities: Sequence[float] | None = None,
-) -> dict:
+) -> dict | None:
     """Minimize charging carbon at each Hour 2 floor on the shared feeder."""
     horizon = merged.horizon
     factor = horizon.slot_minutes // FRONTIER_SLOT_MINUTES
@@ -152,19 +152,20 @@ def compute_readiness_frontier(
     continuous_kwh = sum(headroom) * FRONTIER_SLOT_MINUTES / WMIN_PER_KWH
     discrete_kwh = sum(watts // MAX_BAY_POWER_W * MAX_BAY_POWER_W for watts in headroom) * FRONTIER_SLOT_MINUTES / WMIN_PER_KWH
     points = []
-    zero_floor_co2 = 0.0
+    zero_floor_co2: float | None = None
     for floor in (0, 2, 4, 6, 8):
         result = PausableChargingScheduler(minimum_kwh=floor).schedule(quarter_hour)
-        if result.status not in (ScheduleStatus.OPTIMAL, ScheduleStatus.INFEASIBLE):
-            raise RuntimeError(f"Readiness floor {floor} kWh lacks a CP-SAT proof: {result.status.value}")
+        if result.status not in (*FEASIBLE, ScheduleStatus.INFEASIBLE):
+            return None
         co2 = cost = stranded = extra = None
-        if result.status is ScheduleStatus.OPTIMAL:
+        if result.status in FEASIBLE:
             plan = _plan(quarter_hour, result, "frontier", rates, intensities)
             co2, cost = plan["co2_kg"], plan["cost_inr"]
             stranded = plan["stranded_bays_at_checkpoint"]
             if floor == 0:
                 zero_floor_co2 = co2
-            extra = round(co2 - zero_floor_co2, 6)
+            if co2 is not None and zero_floor_co2 is not None:
+                extra = round(co2 - zero_floor_co2, 6)
         points.append({
             "min_kwh_by_hr2": floor, "status": result.status.value,
             "co2_kg": co2, "cost_inr": cost, "stranded_bays_at_hr2": stranded,
@@ -172,10 +173,14 @@ def compute_readiness_frontier(
             "marginal_gco2_per_kwh_floor": round(extra * 1000 / floor, 1) if floor and extra is not None else None,
             "continuous_energy_fits": len(merged.jobs) * floor <= continuous_kwh,
         })
+    feasible_floors = [p["min_kwh_by_hr2"] for p in points if p["status"] in ("OPTIMAL", "FEASIBLE")]
+    cliff_floor = next((p["min_kwh_by_hr2"] for p in points if p["status"] == "INFEASIBLE"), None)
+    if not feasible_floors or cliff_floor is None:
+        return None
     return {
         "points": points,
-        "max_feasible_kwh": max(p["min_kwh_by_hr2"] for p in points if p["status"] == "OPTIMAL"),
-        "discrete_cliff_kwh": next(p["min_kwh_by_hr2"] for p in points if p["status"] == "INFEASIBLE"),
+        "max_feasible_kwh": max(feasible_floors),
+        "discrete_cliff_kwh": cliff_floor,
         "discrete_usable_kwh_hr2": discrete_kwh,
         "continuous_headroom_kwh_hr2": continuous_kwh,
         "packing_note": f"Only two 8 kW bays fit per slot, yielding {discrete_kwh:g} kWh by Hour 2. Six 6 kWh floors require {continuous_kwh:g} kWh.",
