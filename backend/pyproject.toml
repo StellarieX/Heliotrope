@@ -9,7 +9,7 @@ dependencies = [
   "pydantic>=2.14.4",
   "httpx>=0.29.0",
   "ortools>=9.15.6755",
-  "psycopg[binary]>=3.3.9",
+  "psycopg[binary]>=3.3.10",
 ]
 
 [project.optional-dependencies]
